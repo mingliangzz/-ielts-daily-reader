@@ -627,6 +627,61 @@ html, body {
   gap: 6px;
 }
 
+/* Difficulty switcher & pronunciation controls */
+.diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.diff-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.diff-seg .seg-btn {
+  padding: 4px 11px;
+  font-size: 12px;
+}
+.diff-seg .seg-btn.active {
+  background: var(--topic-grad);
+  color: #FFFFFF;
+}
+.diff-status {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.speak-mini-btn {
+  border: none;
+  background: var(--topic-soft);
+  color: var(--topic-accent);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-left: 5px;
+  transition: all 0.14s ease;
+}
+.speak-mini-btn:hover {
+  background: var(--topic-accent);
+  color: #FFFFFF;
+  transform: scale(1.06);
+}
+
 /* Crisp Reading Sheet */
 .article-sheet {
   background: var(--surface);

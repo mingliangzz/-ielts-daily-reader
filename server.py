@@ -30,6 +30,7 @@ from ielts_nlp import (
     analyze_single_sentence,
     get_lexicon,
 )
+from text_simplifier import adapt_article_difficulty
 
 STATIC_DIR = os.path.join(APP_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
@@ -463,6 +464,22 @@ class IELTSHandler(BaseHTTPRequestHandler):
             info = analyze_single_sentence(sent)
             info["zh"] = translate_en_to_zh(sent)
             self._send_json(info)
+            return
+
+        if path == "/api/adapt-difficulty":
+            try:
+                aid = str(body.get("id", ""))
+                title = str(body.get("title", ""))
+                paragraphs = body.get("paragraphs") or []
+                level = str(body.get("level", "junior"))
+                source = str(body.get("source", ""))
+                if not paragraphs:
+                    self._send_json({"error": "missing paragraphs"}, status=400)
+                    return
+                res = adapt_article_difficulty(aid, title, paragraphs, level, source)
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=500)
             return
 
         if path == "/api/progress/read":

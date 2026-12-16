@@ -3,6 +3,54 @@
 const LS_READ = "ielts_daily_read_v2";
 const LS_VOCAB = "ielts_daily_vocab_v2";
 const LS_THEME = "ielts_daily_theme_v3";
+const LS_AUTOSPEAK = "ielts_daily_autospeak_v1";
+
+// ===== INSTANT ENGLISH PRONUNCIATION ENGINE (MP3 + Web Speech API) =====
+let _preferredVoice = null;
+function _pickEnglishVoice() {
+  if (!("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  // Prefer natural British / American English voices
+  return (
+    voices.find((v) => /en-GB/i.test(v.lang) && /Google|Natural|Sonia|Libby|Daniel|Samantha/i.test(v.name)) ||
+    voices.find((v) => /en-US/i.test(v.lang) && /Google|Natural|Aria|Jenny|Samantha/i.test(v.name)) ||
+    voices.find((v) => /^en-(GB|US)/i.test(v.lang)) ||
+    voices.find((v) => /^en/i.test(v.lang)) ||
+    null
+  );
+}
+if (typeof window !== "undefined" && "speechSynthesis" in window) {
+  window.speechSynthesis.onvoiceschanged = () => { _preferredVoice = _pickEnglishVoice(); };
+}
+
+function speakWord(word, audioUrl = "") {
+  const clean = String(word || "").trim();
+  if (!clean) return;
+  if (audioUrl) {
+    try {
+      const a = new Audio(audioUrl);
+      a.play().catch(() => _speakTTS(clean));
+      return;
+    } catch {}
+  }
+  _speakTTS(clean);
+}
+
+function _speakTTS(text) {
+  if (!("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "en-GB";
+    u.rate = 0.92;
+    if (!_preferredVoice) _preferredVoice = _pickEnglishVoice();
+    if (_preferredVoice) u.voice = _preferredVoice;
+    window.speechSynthesis.speak(u);
+  } catch {}
+}
+
+const SPEAKER_SVG = `<svg class="icon" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
 
 // Bright, vivid, luminous Apple editorial gradients — vibrant & fresh, ZERO red!
 const TOPIC_THEMES = {
@@ -95,10 +143,14 @@ const state = {
   lexicon: {},
   readArticles: loadLocal(LS_READ, {}),
   savedVocab: loadLocal(LS_VOCAB, {}),
+  autoSpeak: loadLocal(LS_AUTOSPEAK, true),
   highlightOn: true,
   focusMode: false,
   quizBlur: false,
   fontSize: 18,
+  activeLevel: "original",       // original | ielts65 | highschool | junior
+  adaptedCache: {},              // `${aid}:${level}` -> adapted article object
+  adapting: false,
   timerRunning: false,
   timerSeconds: 0,
   timerInterval: null,
@@ -377,6 +429,67 @@ function getActiveArticle() {
   return state.articles.find((a) => a.id === state.activeArticleId) || null;
 }
 
+function getDisplayArticle() {
+  const orig = getActiveArticle();
+  if (!orig) return null;
+  if (state.activeLevel === "original") return orig;
+  const cached = state.adaptedCache[`${orig.id}:${state.activeLevel}`];
+  if (!cached) return orig;
+  return { ...orig, ...cached, band: cached.level_badge };
+}
+
+async function switchArticleDifficulty(level) {
+  const orig = getActiveArticle();
+  if (!orig || state.adapting) return;
+  if (level === state.activeLevel) return;
+
+  if (level === "original") {
+    state.activeLevel = "original";
+    renderReaderView();
+    showToast("已切回外刊原文原版");
+    return;
+  }
+
+  const key = `${orig.id}:${level}`;
+  if (state.adaptedCache[key]) {
+    state.activeLevel = level;
+    renderReaderView();
+    showToast(`已切换至「${state.adaptedCache[key].level_badge}」`);
+    return;
+  }
+
+  state.adapting = true;
+  const statusEl = $("diffStatus");
+  if (statusEl) statusEl.textContent = "正在智能改写降难中…";
+  document.querySelectorAll("[data-diff-level]").forEach((b) => (b.disabled = true));
+
+  try {
+    const res = await fetch("/api/adapt-difficulty", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: orig.id,
+        title: orig.title,
+        paragraphs: orig.paragraphs.map((p) => p.raw),
+        level,
+        source: orig.source,
+      }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    state.adaptedCache[key] = data;
+    state.activeLevel = level;
+    renderReaderView();
+    showToast(`已改写为「${data.level_badge}」(${data.avg_sentence_len} 词/句)`);
+  } catch (e) {
+    showToast("难度改写失败：" + e.message);
+    if (statusEl) statusEl.textContent = "改写失败，请重试";
+  } finally {
+    state.adapting = false;
+    document.querySelectorAll("[data-diff-level]").forEach((b) => (b.disabled = false));
+  }
+}
+
 function renderPlainTextAsClickableWords(text) {
   return text.replace(/[A-Za-z]+(?:-[A-Za-z]+)?/g, (w) => {
     if (w.length < 3) return escapeHtml(w);
@@ -405,18 +518,26 @@ function renderParagraphHTML(paraObj, idx) {
 
 function selectArticle(aid) {
   state.activeArticleId = aid;
+  state.activeLevel = "original";
   resetTimer();
   hideWordPopup();
 
-  const art = getActiveArticle();
-  if (!art) return;
+  const orig = getActiveArticle();
+  if (!orig) return;
 
   // Apply dynamic jewel-tone palette matching this article's IELTS topic!
-  applyDynamicTopicTheme(art.topic.id);
+  applyDynamicTopicTheme(orig.topic.id);
   renderArticleList();
+  renderReaderView();
+}
+
+function renderReaderView() {
+  const art = getDisplayArticle();
+  if (!art) return;
 
   const prevRec = state.readArticles[art.id];
   const isDone = !!prevRec;
+  const isAdapted = state.activeLevel !== "original";
 
   $("readerInner").innerHTML = `
     <header class="article-hero">
@@ -442,6 +563,7 @@ function selectArticle(aid) {
         <span class="wpm-sub" id="wpmLive"></span>
       </div>
       <div class="toolbar-right">
+        <button class="btn btn-xs ${state.autoSpeak ? "btn-active" : "btn-ghost"}" id="toggleSpeakBtn" title="点击单词时自动朗读发音">点词发音</button>
         <button class="btn btn-xs ${state.highlightOn ? "btn-active" : "btn-ghost"}" id="toggleHlBtn">词汇标注</button>
         <button class="btn btn-xs btn-ghost" id="fontDecBtn" title="缩小字号">A-</button>
         <button class="btn btn-xs btn-ghost" id="fontIncBtn" title="放大字号">A+</button>
@@ -450,6 +572,21 @@ function selectArticle(aid) {
           ${isDone ? (prevRec.wpm ? `已读 · ${prevRec.wpm} WPM` : "已读") : "完成打卡"}
         </button>
       </div>
+    </div>
+
+    <div class="diff-bar">
+      <div class="diff-left">
+        <span>难度调节</span>
+        <div class="segmented diff-seg">
+          <button class="seg-btn ${state.activeLevel === "original" ? "active" : ""}" data-diff-level="original">原版</button>
+          <button class="seg-btn ${state.activeLevel === "ielts65" ? "active" : ""}" data-diff-level="ielts65">雅思6.5</button>
+          <button class="seg-btn ${state.activeLevel === "highschool" ? "active" : ""}" data-diff-level="highschool">高中</button>
+          <button class="seg-btn ${state.activeLevel === "junior" ? "active" : ""}" data-diff-level="junior">初中</button>
+        </div>
+      </div>
+      <span class="diff-status" id="diffStatus">
+        ${isAdapted ? `${escapeHtml(art.level_badge)} (${escapeHtml(art.cefr)}) · ${escapeHtml(art.engine || "智能降难")}` : "外刊原文 · 觉得难可一键降阶至初中难度"}
+      </span>
     </div>
 
     <div class="article-sheet">
@@ -482,6 +619,12 @@ function selectArticle(aid) {
       selectArticle(state.articles[curIdx + 1].id);
     }
   });
+  $("toggleSpeakBtn").addEventListener("click", () => {
+    state.autoSpeak = !state.autoSpeak;
+    saveLocal(LS_AUTOSPEAK, state.autoSpeak);
+    $("toggleSpeakBtn").className = `btn btn-xs ${state.autoSpeak ? "btn-active" : "btn-ghost"}`;
+    showToast(state.autoSpeak ? "已开启：点击单词自动发音" : "已关闭自动发音（仍可手动点喇叭发音）");
+  });
   $("toggleHlBtn").addEventListener("click", () => {
     state.highlightOn = !state.highlightOn;
     $("articleBody").classList.toggle("hl-on", state.highlightOn);
@@ -499,6 +642,9 @@ function selectArticle(aid) {
   $("fontIncBtn").addEventListener("click", () => {
     state.fontSize = Math.min(24, state.fontSize + 1);
     $("articleBody").style.fontSize = state.fontSize + "px";
+  });
+  document.querySelectorAll("[data-diff-level]").forEach((btn) => {
+    btn.addEventListener("click", () => switchArticleDifficulty(btn.dataset.diffLevel));
   });
 
   $("articleBody").addEventListener("click", (ev) => {
@@ -580,8 +726,15 @@ async function openWordPopup(word, cid, cx, cy) {
   const wClean = (word || "").trim();
   $("wpWord").textContent = wClean;
   $("wpPhon").textContent = "";
-  $("wpAudioBtn").style.display = "none";
+  // Always show pronunciation button immediately (works via Web Speech API + upgrades to MP3 if available!)
+  $("wpAudioBtn").style.display = "inline-flex";
+  $("wpAudioBtn").onclick = () => speakWord(wClean, state.currentPopupData?.audio || "");
   $("wpDefs").innerHTML = "";
+
+  // Auto-pronounce immediately on word click when enabled!
+  if (state.autoSpeak) {
+    speakWord(wClean);
+  }
 
   const left = Math.min(window.innerWidth - 364, Math.max(12, cx - 40));
   const top = Math.min(window.innerHeight - 280, Math.max(66, cy + 16));
@@ -627,8 +780,9 @@ async function openWordPopup(word, cid, cx, cy) {
       $("wpCn").textContent = "暂无简明释义";
     }
     if (info.audio) {
+      state.currentPopupData.audio = info.audio;
       $("wpAudioBtn").style.display = "inline-flex";
-      $("wpAudioBtn").onclick = () => new Audio(info.audio).play().catch(() => {});
+      $("wpAudioBtn").onclick = () => speakWord(wClean, info.audio);
     }
     if (info.en_defs && info.en_defs.length) {
       $("wpDefs").innerHTML = info.en_defs
@@ -689,7 +843,7 @@ function updateTabButtons() {
 }
 
 function renderInspector() {
-  const art = getActiveArticle();
+  const art = getDisplayArticle();
   const box = $("tabContent");
   if (!art) {
     box.innerHTML = `<div class="loading-state">选择左侧文章开始阅读</div>`;
@@ -712,7 +866,8 @@ function renderInspector() {
               <div class="card">
                 <div class="v-top">
                   <div>
-                    <span class="v-word">${escapeHtml(v.surface)}</span>
+                    <span class="v-word" style="cursor:pointer;" data-speak-word="${escapeHtml(v.surface)}" title="点击发音">${escapeHtml(v.surface)}</span>
+                    <button class="speak-mini-btn" data-speak-word="${escapeHtml(v.surface)}" title="点击朗读发音">${SPEAKER_SVG}</button>
                     ${v.surface.toLowerCase() !== v.headword.toLowerCase() ? `<span class="v-head-hint">${escapeHtml(v.headword)}</span>` : ""}
                     <span class="freq-badge ${v.freq >= 3 ? "freq-3" : "freq-2"}">${v.freq >= 3 ? "必考" : "高频"}</span>
                   </div>
@@ -740,6 +895,12 @@ function renderInspector() {
       btn.addEventListener("click", () => {
         const v = art.vocab.find((x) => String(x.id) === btn.dataset.saveVid);
         if (v) saveWordToNotebook({ word: v.surface, cn: v.cn, synonyms: v.synonyms, note: v.note });
+      });
+    });
+    box.querySelectorAll("[data-speak-word]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        speakWord(el.dataset.speakWord);
       });
     });
     return;
@@ -936,7 +1097,7 @@ function renderNotebook() {
         <span>${item.mastered ? "已掌握" : "待复习"}</span>
       </div>
       <div class="flashcard" id="fcCard">
-        <div class="fc-word">${escapeHtml(item.word)}</div>
+        <div class="fc-word">${escapeHtml(item.word)} <button class="speak-mini-btn" id="fcSpeakBtn" title="点击发音">${SPEAKER_SVG}</button></div>
         ${item.phonetic ? `<div style="color:var(--text-tertiary); font-size:13px;">${escapeHtml(item.phonetic)}</div>` : ""}
         ${
           state.flashcardFlipped
@@ -956,6 +1117,10 @@ function renderNotebook() {
     $("fcCard").addEventListener("click", () => {
       state.flashcardFlipped = !state.flashcardFlipped;
       renderNotebook();
+    });
+    $("fcSpeakBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      speakWord(item.word);
     });
     $("fcPrev").addEventListener("click", () => {
       state.flashcardIdx = (state.flashcardIdx - 1 + list.length) % list.length;
@@ -980,7 +1145,8 @@ function renderNotebook() {
       <div class="card" style="${item.mastered ? "opacity:0.55;" : ""}">
         <div class="v-top">
           <div>
-            <span class="v-word">${escapeHtml(item.word)}</span>
+            <span class="v-word" style="cursor:pointer;" data-nb-speak="${escapeHtml(item.word)}">${escapeHtml(item.word)}</span>
+            <button class="speak-mini-btn" data-nb-speak="${escapeHtml(item.word)}" title="点击发音">${SPEAKER_SVG}</button>
             <span class="v-head-hint">${escapeHtml(item.phonetic || "")}</span>
           </div>
           <div style="display:flex; gap:4px;">
@@ -1007,6 +1173,12 @@ function renderNotebook() {
     b.addEventListener("click", () => {
       deleteSavedWord(b.dataset.nbDel);
       renderNotebook();
+    });
+  });
+  body.querySelectorAll("[data-nb-speak]").forEach((b) => {
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      speakWord(b.dataset.nbSpeak);
     });
   });
 }
