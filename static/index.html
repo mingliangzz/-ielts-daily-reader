@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IELTS Daily — 每日雅思精读训练营</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+
+  <!-- LUXURY MIDNIGHT TOPBAR -->
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand-mark">
+        <span class="brand-badge">I10</span>
+        <span>IELTS Daily</span>
+      </div>
+      <div class="clock-pill" title="每日北京时间 00:00 自动刷新 10 篇全新外刊">
+        <span class="live-dot"></span>
+        <span id="bjClock">北京 --:--:--</span>
+        <span class="clock-divider"></span>
+        <span class="clock-countdown">下次更新 <span id="bjCountdown">--:--:--</span></span>
+      </div>
+    </div>
+
+    <div class="top-right">
+      <span class="stat-chip">今日已读 <strong id="todayDone">0</strong>/10 · <strong id="avgWpm">--</strong> WPM</span>
+
+      <button class="btn btn-glass" id="openNotebookBtn">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>生词本</span>
+        <span id="savedCount" style="color:#38BDF8; font-weight:700;">0</span>
+      </button>
+
+      <button class="btn btn-primary" id="manualRefreshBtn">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        <span id="refreshLabel">换一批</span>
+      </button>
+
+      <div class="segmented" title="切换视觉主题">
+        <button class="seg-btn active" data-set-theme="light">星耀</button>
+        <button class="seg-btn" data-set-theme="paper">琥珀</button>
+        <button class="seg-btn" data-set-theme="dark">暗夜</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 3-PANE EDITORIAL STUDIO -->
+  <main class="workspace" id="workspace">
+
+    <!-- LEFT: COLOR-CODED DAILY 10 DECK -->
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="sidebar-label-row">
+          <span class="sidebar-heading">今日精选 10 篇</span>
+          <span class="sidebar-meta"><span id="bjDateLabel">--</span> · <span id="batchLabel">第 1 批</span></span>
+        </div>
+        <div class="topic-filters" id="topicFilters"></div>
+      </div>
+      <div class="article-list" id="articleList">
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <div>正在加载今日 10 篇外刊…</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER: DYNAMIC TOPIC-TINTED MAGAZINE READER -->
+    <section class="reader-pane" id="readerPane">
+      <div class="reader-inner" id="readerInner">
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <div>正在准备精读视图…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: STUDY STUDIO -->
+    <aside class="inspector">
+      <div class="inspector-head">
+        <div class="segmented">
+          <button class="seg-btn active" data-tab="vocab">同义词 (<span id="tabVocabCnt">0</span>)</button>
+          <button class="seg-btn" data-tab="syntax">长难句 (<span id="tabSyntaxCnt">0</span>)</button>
+          <button class="seg-btn" data-tab="stats">战绩</button>
+        </div>
+      </div>
+      <div class="tab-content" id="tabContent"></div>
+    </aside>
+
+  </main>
+
+  <!-- FLOATING GLASS WORD LOOKUP POPOVER -->
+  <div class="word-popup" id="wordPopup">
+    <div class="wp-head">
+      <div>
+        <span class="wp-word" id="wpWord">word</span>
+        <span class="wp-phon" id="wpPhon"></span>
+      </div>
+      <button class="wp-close" id="wpClose">&times;</button>
+    </div>
+    <div class="wp-cn" id="wpCn">查询中…</div>
+    <div class="wp-ielts" id="wpIelts" style="display:none;"></div>
+    <div class="wp-defs" id="wpDefs"></div>
+    <div class="wp-actions">
+      <button class="btn btn-xs" id="wpAudioBtn" style="display:none;">
+        <svg class="icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+        <span>发音</span>
+      </button>
+      <button class="btn btn-xs btn-topic" id="wpSaveBtn">加入生词本</button>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER VOCAB NOTEBOOK -->
+  <div class="drawer-backdrop" id="notebookBackdrop">
+    <div class="drawer">
+      <div class="drawer-head">
+        <span style="font-size:15.5px; font-weight:700; letter-spacing:-0.01em;">我的雅思生词本</span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-xs" id="toggleFlashcardBtn">闪卡模式</button>
+          <button class="btn btn-xs" id="exportVocabBtn">导出</button>
+          <button class="btn btn-xs" id="closeNotebookBtn">完成</button>
+        </div>
+      </div>
+      <div class="drawer-body" id="notebookBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
