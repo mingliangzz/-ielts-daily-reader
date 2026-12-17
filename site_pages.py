@@ -1,0 +1,916 @@
+# -*- coding: utf-8 -*-
+"""
+Server-Side Rendered (SSR) original educational & compliance pages for YasiReading (yasireading.com).
+Designed in the exact vivid, luminous, zero-red Apple editorial aesthetic for SEO & Google AdSense readiness.
+"""
+
+import html
+import os
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+
+BJ_TZ = timezone(timedelta(hours=8))
+SITE_DOMAIN = os.environ.get("SITE_DOMAIN", "https://yasireading.com").rstrip("/")
+CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "qingdaomingliang@gmail.com")
+
+
+def get_adsense_client_id() -> str:
+    """Return configured Google AdSense client ID (e.g. 'ca-pub-1234567890123456') if set."""
+    val = (os.environ.get("ADSENSE_CLIENT_ID") or "").strip()
+    if val and not val.startswith("ca-"):
+        if val.startswith("pub-"):
+            val = "ca-" + val
+    return val
+
+
+def adsense_head_tag() -> str:
+    cid = get_adsense_client_id()
+    if not cid:
+        return "<!-- Google AdSense script will auto-inject here once ADSENSE_CLIENT_ID is set -->"
+    safe = html.escape(cid, quote=True)
+    return (
+        f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={safe}" '
+        f'crossorigin="anonymous"></script>'
+    )
+
+
+def render_robots_txt() -> str:
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        f"Sitemap: {SITE_DOMAIN}/sitemap.xml\n"
+    )
+
+
+def render_ads_txt() -> str:
+    cid = get_adsense_client_id()
+    if cid:
+        pub = cid[3:] if cid.startswith("ca-") else cid
+        return f"google.com, {pub}, DIRECT, f08c47fec0942fa0\n"
+    return "# Configure ADSENSE_CLIENT_ID (e.g. ca-pub-xxxxxxxxxxxxxxxx) to auto-generate ads.txt\n"
+
+
+def render_sitemap_xml() -> str:
+    today = datetime.now(BJ_TZ).strftime("%Y-%m-%d")
+    urls = [
+        ("/", "daily", "1.0"),
+        ("/synonyms", "weekly", "0.95"),
+        ("/guides", "weekly", "0.90"),
+        ("/about", "monthly", "0.70"),
+        ("/privacy", "monthly", "0.60"),
+        ("/disclaimer", "monthly", "0.60"),
+        ("/contact", "monthly", "0.60"),
+    ]
+    items = []
+    for path, freq, prio in urls:
+        loc = f"{SITE_DOMAIN}{path}"
+        items.append(
+            f"  <url>\n"
+            f"    <loc>{html.escape(loc)}</loc>\n"
+            f"    <lastmod>{today}</lastmod>\n"
+            f"    <changefreq>{freq}</changefreq>\n"
+            f"    <priority>{prio}</priority>\n"
+            f"  </url>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "\n".join(items)
+        + "\n</urlset>\n"
+    )
+
+
+_SHARED_CSS = """
+:root {
+  --bg-mesh: linear-gradient(135deg, #EEF2FF 0%, #F8FAFC 46%, #ECFEFF 100%);
+  --surface: #FFFFFF;
+  --well: #F1F5F9;
+  --hairline: rgba(15, 23, 42, 0.09);
+  --text: #0F172A;
+  --text-sec: #475569;
+  --text-muted: #64748B;
+  --accent: #2563EB;
+  --accent-grad: linear-gradient(135deg, #1D4ED8 0%, #2563EB 52%, #06B6D4 100%);
+  --emerald: #059669;
+  --emerald-soft: rgba(5, 150, 105, 0.12);
+  --violet: #7C3AED;
+  --violet-soft: rgba(124, 58, 237, 0.12);
+  --amber: #B45309;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --topbar-bg: linear-gradient(100deg, #0F172A 0%, #1E293B 50%, #1E1B4B 100%);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "Microsoft YaHei", serif;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background: var(--bg-mesh);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.sp-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--topbar-bg);
+  color: #F8FAFC;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0 24px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sp-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #FFFFFF;
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  text-decoration: none !important;
+}
+.sp-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #38BDF8 0%, #2563EB 52%, #7C3AED 100%);
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45);
+}
+.sp-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sp-nav a {
+  color: #CBD5E1;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+  transition: all 0.16s ease;
+  text-decoration: none;
+}
+.sp-nav a:hover {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
+}
+.sp-nav a.active {
+  color: #FFFFFF;
+  background: linear-gradient(135deg, #2563EB 0%, #06B6D4 100%);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+}
+
+.sp-wrap {
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+}
+.sp-hero {
+  border-radius: 22px;
+  padding: 34px 36px;
+  color: #FFFFFF;
+  background: var(--accent-grad);
+  box-shadow: 0 18px 42px rgba(29, 78, 216, 0.22);
+  margin-bottom: 24px;
+}
+.sp-hero.emerald {
+  background: linear-gradient(135deg, #047857 0%, #0D9488 52%, #06B6D4 100%);
+  box-shadow: 0 18px 42px rgba(13, 148, 136, 0.22);
+}
+.sp-hero.violet {
+  background: linear-gradient(135deg, #4338CA 0%, #6366F1 52%, #0EA5E9 100%);
+  box-shadow: 0 18px 42px rgba(79, 70, 229, 0.22);
+}
+.sp-hero-kicker {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  margin-bottom: 12px;
+}
+.sp-hero h1 {
+  margin: 0 0 10px;
+  font-size: 30px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.sp-hero p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  color: rgba(255, 255, 255, 0.92);
+  max-width: 780px;
+}
+
+.sp-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  padding: 26px 30px;
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.05);
+  margin-bottom: 20px;
+}
+.sp-card h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  color: var(--text);
+  letter-spacing: -0.015em;
+}
+.sp-card h3 {
+  margin: 20px 0 8px;
+  font-size: 16.5px;
+  color: #1E3A8A;
+}
+.sp-card p, .sp-card li {
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--text-sec);
+}
+.sp-card ul, .sp-card ol {
+  padding-left: 22px;
+  margin: 8px 0 14px;
+}
+.sp-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 16px;
+}
+.sp-pill-box {
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+.sp-pill-box strong {
+  display: block;
+  color: var(--text);
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+.sp-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 14px;
+}
+.sp-table th, .sp-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.sp-table th {
+  background: #F8FAFC;
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* Synonym Dictionary Controls & Cards */
+.syn-controls {
+  position: sticky;
+  top: 66px;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.syn-search-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.syn-search {
+  flex: 1;
+  min-width: 220px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  font-size: 14.5px;
+  outline: none;
+  background: #FFFFFF;
+}
+.syn-search:focus {
+  border-color: #2563EB;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+.syn-count {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.syn-parts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.syn-part-btn {
+  border: 1px solid var(--hairline);
+  background: var(--well);
+  color: var(--text-sec);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.syn-part-btn:hover { background: #E2E8F0; color: var(--text); }
+.syn-part-btn.active {
+  background: linear-gradient(135deg, #2563EB, #06B6D4);
+  color: #FFFFFF;
+  border-color: transparent;
+}
+.syn-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 26px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid rgba(37, 99, 235, 0.18);
+}
+.syn-sec-head h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #0F172A;
+}
+.syn-sec-part {
+  font-size: 12px;
+  font-weight: 700;
+  color: #2563EB;
+  background: rgba(37, 99, 235, 0.1);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.syn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+.syn-item {
+  background: #FFFFFF;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.syn-item:hover {
+  transform: translateY(-1px);
+  border-color: rgba(37, 99, 235, 0.35);
+}
+.syn-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.syn-hw {
+  font-size: 16px;
+  font-weight: 800;
+  color: #1D4ED8;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.syn-hw:hover { color: #0284C7; }
+.syn-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  white-space: nowrap;
+}
+.syn-tag.hot {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.syn-cn {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.syn-list {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-sec);
+  background: #F8FAFC;
+  border-radius: 9px;
+  padding: 7px 10px;
+  border-left: 3px solid #0EA5E9;
+}
+.syn-note {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sp-footer {
+  margin-top: 42px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.sp-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.sp-footer-links a {
+  color: var(--text-sec);
+  font-weight: 500;
+}
+.sp-footer-links a:hover { color: var(--accent); }
+
+@media (max-width: 720px) {
+  .sp-topbar { padding: 0 12px; height: auto; min-height: 56px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+  .sp-hero { padding: 24px 20px; }
+  .sp-hero h1 { font-size: 23px; }
+  .sp-card { padding: 20px 18px; }
+}
+"""
+
+
+def _render_shell(
+    title: str,
+    description: str,
+    canonical_path: str,
+    active_nav: str,
+    body_html: str,
+    extra_script: str = "",
+) -> str:
+    canonical = f"{SITE_DOMAIN}{canonical_path}"
+    nav_items = [
+        ("/", "每日精读", "home"),
+        ("/synonyms", "702组同义词典", "synonyms"),
+        ("/guides", "提分攻略", "guides"),
+        ("/about", "关于本站", "about"),
+    ]
+    nav_html = "".join(
+        f'<a href="{href}" class="{"active" if key == active_nav else ""}">{label}</a>'
+        for href, label, key in nav_items
+    )
+    year = datetime.now(BJ_TZ).year
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{html.escape(title)}</title>
+  <meta name="description" content="{html.escape(description, quote=True)}" />
+  <link rel="canonical" href="{html.escape(canonical, quote=True)}" />
+  <meta property="og:title" content="{html.escape(title, quote=True)}" />
+  <meta property="og:description" content="{html.escape(description, quote=True)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="{html.escape(canonical, quote=True)}" />
+  {adsense_head_tag()}
+  <style>{_SHARED_CSS}</style>
+</head>
+<body>
+  <header class="sp-topbar">
+    <a class="sp-brand" href="/">
+      <span class="sp-badge">I10</span>
+      <span>YasiReading · IELTS Daily</span>
+    </a>
+    <nav class="sp-nav" aria-label="主导航">
+      {nav_html}
+    </nav>
+  </header>
+
+  <main class="sp-wrap">
+    {body_html}
+
+    <footer class="sp-footer">
+      <div>© {year} YasiReading (yasireading.com) · 雅思每日精选外刊精读与真题同义词库</div>
+      <div class="sp-footer-links">
+        <a href="/">每日 10 篇精读</a>
+        <a href="/synonyms">702组同义词典</a>
+        <a href="/guides">雅思阅读攻略</a>
+        <a href="/about">关于本站</a>
+        <a href="/privacy">隐私政策</a>
+        <a href="/disclaimer">版权与外刊来源</a>
+        <a href="/contact">联系我们</a>
+      </div>
+    </footer>
+  </main>
+  {extra_script}
+</body>
+</html>"""
+
+
+def render_synonyms_page(lexicon: dict) -> str:
+    """Render full searchable 702-cluster IELTS Reading Synonym Dictionary (SSR for SEO + AdSense)."""
+    clusters_dict = lexicon.get("clusters", {})
+    clusters = sorted(clusters_dict.values(), key=lambda c: int(c.get("id", 0)))
+
+    parts_seen = OrderedDict()
+    grouped = OrderedDict()
+    for c in clusters:
+        part = c.get("part") or "核心词汇"
+        sec = c.get("section") or "高频替换"
+        parts_seen[part] = parts_seen.get(part, 0) + 1
+        key = (part, sec)
+        grouped.setdefault(key, []).append(c)
+
+    part_btns = ['<button class="syn-part-btn active" data-part="ALL">全部 (' + str(len(clusters)) + '组)</button>']
+    for p, cnt in parts_seen.items():
+        part_btns.append(
+            f'<button class="syn-part-btn" data-part="{html.escape(p, quote=True)}">{html.escape(p)} ({cnt})</button>'
+        )
+
+    sections_html = []
+    for (part, sec), items in grouped.items():
+        cards = []
+        for c in items:
+            hw = c.get("headword", "")
+            cn = c.get("cn", "")
+            syns = c.get("synonyms", "")
+            tag = c.get("tag", "")
+            note = c.get("note", "")
+            freq = int(c.get("freq", 2))
+            is_hot = freq >= 3
+            search_blob = f"{hw} {cn} {syns} {note} {part} {sec}".lower()
+            cards.append(
+                f'<article class="syn-item" data-part="{html.escape(part, quote=True)}" data-q="{html.escape(search_blob, quote=True)}">'
+                f'  <div class="syn-top">'
+                f'    <span class="syn-hw" data-speak="{html.escape(hw, quote=True)}" title="点击朗读发音">🔊 {html.escape(hw)}</span>'
+                f'    <span class="syn-tag {"hot" if is_hot else ""}">{html.escape(tag or ("高频必考" if is_hot else "常考替换"))}</span>'
+                f'  </div>'
+                f'  <div class="syn-cn">{html.escape(cn)}</div>'
+                f'  <div class="syn-list">{html.escape(syns)}</div>'
+                + (f'  <div class="syn-note">考点提示：{html.escape(note)}</div>' if note else "")
+                + "</article>"
+            )
+        sections_html.append(
+            f'<section class="syn-section" data-part="{html.escape(part, quote=True)}">'
+            f'  <div class="syn-sec-head">'
+            f'    <h2>{html.escape(sec)}</h2>'
+            f'    <span class="syn-sec-part">{html.escape(part)} · {len(items)} 组</span>'
+            f'  </div>'
+            f'  <div class="syn-grid">{"".join(cards)}</div>'
+            f'</section>'
+        )
+
+    body = f"""
+    <section class="sp-hero">
+      <span class="sp-hero-kicker">剑桥雅思 4–20 真题 · 机经高频同义替换原创总库</span>
+      <h1>雅思阅读同义词替换全集（{len(clusters)} 组完整版）</h1>
+      <p>雅思阅读 80% 的得分关键在于识别「题干词」与「原文词」的同义替换（Paraphrasing）。本词库按高频词性与 10 大真题话题系统分类，共收录 {len(clusters)} 组核心词簇、4,300+ 学术替换表达，支持中英文实时检索与点击发音，助你彻底告别做题定位慢、同义转换卡壳。</p>
+    </section>
+
+    <div class="syn-controls">
+      <div class="syn-search-row">
+        <input id="synSearch" class="syn-search" type="search" placeholder="输入任意英文词或中文释义快速定位，例如：accelerate / 减少 / 原因 / mitigate…" />
+        <span class="syn-count" id="synCount">当前显示 {len(clusters)} 组词簇</span>
+      </div>
+      <div class="syn-parts" id="synParts">
+        {"".join(part_btns)}
+      </div>
+    </div>
+
+    <div id="synCatalog">
+      {"".join(sections_html)}
+    </div>
+    """
+
+    script = """
+    <script>
+    (function(){
+      const input = document.getElementById('synSearch');
+      const countEl = document.getElementById('synCount');
+      const btns = Array.from(document.querySelectorAll('.syn-part-btn'));
+      const sections = Array.from(document.querySelectorAll('.syn-section'));
+      const items = Array.from(document.querySelectorAll('.syn-item'));
+      let curPart = 'ALL';
+
+      function applyFilter() {
+        const q = (input.value || '').trim().toLowerCase();
+        let shown = 0;
+        sections.forEach(sec => {
+          const secPart = sec.dataset.part;
+          const partOk = (curPart === 'ALL' || secPart === curPart);
+          if (!partOk) { sec.style.display = 'none'; return; }
+          let secVisible = 0;
+          sec.querySelectorAll('.syn-item').forEach(el => {
+            const match = !q || el.dataset.q.includes(q);
+            el.style.display = match ? '' : 'none';
+            if (match) { secVisible++; shown++; }
+          });
+          sec.style.display = secVisible > 0 ? '' : 'none';
+        });
+        countEl.textContent = '当前显示 ' + shown + ' 组词簇';
+      }
+
+      input.addEventListener('input', applyFilter);
+      btns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          curPart = btn.dataset.part;
+          btns.forEach(b => b.classList.toggle('active', b === btn));
+          applyFilter();
+        });
+      });
+
+      document.getElementById('synCatalog').addEventListener('click', (e) => {
+        const hw = e.target.closest('[data-speak]');
+        if (!hw || !('speechSynthesis' in window)) return;
+        const raw = hw.dataset.speak.replace(/\\(.*?\\)/g, '').split('/')[0].trim();
+        if (!raw) return;
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(raw);
+        u.lang = 'en-GB';
+        u.rate = 0.94;
+        window.speechSynthesis.speak(u);
+      });
+    })();
+    </script>
+    """
+    return _render_shell(
+        title="雅思阅读同义词替换全集（702组剑桥4-20真题词库）— YasiReading",
+        description="完整收录剑桥雅思4-20真题与机经高频702组阅读同义词替换、4300+学术英文表达，支持在线检索与发音，专为雅思阅读7.5+冲刺打造。",
+        canonical_path="/synonyms",
+        active_nav="synonyms",
+        body_html=body,
+        extra_script=script,
+    )
+
+
+def render_guides_page() -> str:
+    body = """
+    <section class="sp-hero emerald">
+      <span class="sp-hero-kicker">YasiReading 原创备考方法论 · 提分实战指南</span>
+      <h1>雅思阅读 7.5+ 提速精读与长难句破局指南</h1>
+      <p>为什么背了很多单词，做雅思阅读依然读不完、选不对？核心瓶颈在于三件事：<strong>有效阅读语速（WPM）不够</strong>、<strong>遇到 35 词以上的学术长难句回读卡壳</strong>，以及<strong>对同义替换不够敏感</strong>。本文提供一套可直接落地的 30 天精读训练法。</p>
+    </section>
+
+    <article class="sp-card">
+      <h2>一、雅思阅读语速（WPM）基准与 60 分钟时间分配</h2>
+      <p>雅思学术类阅读（Academic Reading）共 3 篇文章、总字数约 2,500–2,800 词，需在 60 分钟内完成阅读、定位、同义转换与 40 道题填涂。建议在 <a href="/">YasiReading 每日精读页面</a> 开启内置计时器，持续追踪自己的真实 WPM（Words Per Minute）：</p>
+      <table class="sp-table">
+        <thead>
+          <tr><th>目标分数</th><th>有效精读语速</th><th>三篇时间建议（P1 / P2 / P3）</th><th>核心训练重点</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>6.5 分基准</strong></td><td>160–200 WPM</td><td>17 分钟 / 20 分钟 / 23 分钟</td><td>消灭基础高频词卡壳，稳拿 P1 填空与判断题</td></tr>
+          <tr><td><strong>7.5 分黄金线</strong></td><td>200–240 WPM</td><td>15 分钟 / 20 分钟 / 25 分钟</td><td>熟练掌握 702 组同义替换，一眼抓出长难句主谓宾</td></tr>
+          <tr><td><strong>8.5+ 高分冲刺</strong></td><td>240+ WPM</td><td>13 分钟 / 18 分钟 / 24 分钟 + 5 分钟复查</td><td>快速识别作者隐含态度、反证逻辑与段落信息配对</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article class="sp-card">
+      <h2>二、雅思阅读 5 大高频长难句结构拆解心法</h2>
+      <p>考官喜欢在出题句中故意拉长主语和谓语的距离，制造阅读障碍。掌握「先找主干、再切意群」的 5 步法，读长句不再从头回读：</p>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>1. 双逗号插入语 / 同位语隔断</strong>
+          <p style="margin:0;">结构：<code>主语 , [解释/同位语] , 谓语动词</code>。<br/>技巧：第一遍扫读直接跳过双逗号中间的补充信息，先把主语和谓语连起来读懂核心动作，若题目考细节再回看括号/逗号内部。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>2. 非谓语动词（-ing / -ed）后置定语与状语</strong>
+          <p style="margin:0;">结构：<code>名词 + conducted / triggered / facing ...</code>。<br/>技巧：看到动词过去分词（-ed）紧跟名词且没有 be 动词，切勿误当成主句谓语！它是修饰前面名词的定语，真正的主句谓语还在后面。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>3. 多重定语从句与介词 + which</strong>
+          <p style="margin:0;">结构：<code>... in which / by which / whereby ...</code>。<br/>技巧：遇到 <code>which / that / whereby</code> 在脑中自动画斜杠 <code>/</code> 顺译为「在这里 / 通过这种方式」，避免把整个从句倒着翻成中文导致大脑内存溢出。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>4. 让步转折结构（Although / While / Whereas）</strong>
+          <p style="margin:0;">结构：<code>While A..., B...</code>。<br/>技巧：雅思判断题与选择题最高频考点！让步从句（A）往往是旧观点或次要事实，主句（B）才是作者真正强调的结论或反转。</p>
+        </div>
+      </div>
+      <h3>实战例句意群断句演示</h3>
+      <p style="background:#F8FAFC; padding:14px 16px; border-radius:12px; border-left:4px solid #2563EB; font-family:var(--font-serif); color:#0F172A;">
+        <strong>原句：</strong>Researchers studying coastal ecosystems / have found that rising ocean temperatures, / combined with agricultural runoff, / significantly accelerate the degradation / of coral reefs worldwide.<br/>
+        <strong>主干提取：</strong>Researchers have found that rising ocean temperatures accelerate the degradation of coral reefs.<br/>
+        <strong>雅思同义替换考点：</strong><code>significantly accelerate</code> → <code>speed up dramatically</code>；<code>degradation</code> → <code>deterioration / decline</code>。
+      </p>
+    </article>
+
+    <article class="sp-card">
+      <h2>三、四大高频题型避坑与秒杀策略</h2>
+      <ul>
+        <li><strong>True / False / Not Given（判断题）：</strong>严格区分 <code>FALSE</code>（原文与题干存在明确逻辑矛盾，如“增加 vs 减少”、“唯一原因 vs 部分原因”）与 <code>NOT GIVEN</code>（原文未提及比较关系、未提及因果关系或完全无相关信息），切忌代入常识脑补。</li>
+        <li><strong>List of Headings（段落标题配对）：</strong>优先精读每段的<strong>首句、第二句（转折句）与尾句</strong>，尤其留意 <code>However / Yet / In contrast / Surprisingly</code> 之后的观点反转，80% 的段落主旨藏在这里。</li>
+        <li><strong>Summary / 填空题：</strong>动笔回原文定位前，先根据空格前后的介词、冠词和动词<strong>预判词性（名词单复数 / 形容词 / 动词）</strong>，再盯住原文的同义替换词（如题干 <code>lack of</code> 对应原文 <code>shortage / scarcity</code>）。</li>
+        <li><strong>Matching Information（段落信息匹配）：</strong>属于乱序高难题，建议放在本篇最后做——做完其他顺序题后你已通读全文，再回头做段落匹配命中率与速度都会翻倍。</li>
+      </ul>
+    </article>
+
+    <article class="sp-card">
+      <h2>四、30 天 YasiReading 每日精读打卡路线图</h2>
+      <ol>
+        <li><strong>第 1–10 天（筑基期 · 降难顺读）：</strong>每天打开 <a href="/">每日 10 篇外刊</a> 精选 2–3 篇。若原文生词过多，先切换到<strong>「高中」或「雅思 6.5」难度挡位</strong>顺畅读完大意，再切回「原版」对照精读，顺手把生词加入个人生词本。</li>
+        <li><strong>第 11–20 天（提速期 · 同义替换敏感度）：</strong>开启右侧「同义词」面板的遮挡自测模式，每篇精读完花 3 分钟过一遍文章命中的雅思考点词，配合 <a href="/synonyms">702 组同义词典</a> 按话题集中背诵。</li>
+        <li><strong>第 21–30 天（冲刺期 · 限时与长难句）：</strong>每篇文章严格开启计时器，目标将精读语速稳定推升至 <strong>210+ WPM</strong>；每天精拆右侧自动提取的 5 句 Top 长难句，做到看到复杂学术句不再回头重读。</li>
+      </ol>
+    </article>
+    """
+    return _render_shell(
+        title="雅思阅读7.5+提速精读与长难句拆解指南 — YasiReading",
+        description="系统讲解雅思阅读WPM语速标准、5大长难句主干拆解技巧、T/F/NG与段落标题配对策略，以及30天外刊精读提分训练计划。",
+        canonical_path="/guides",
+        active_nav="guides",
+        body_html=body,
+    )
+
+
+def render_about_page() -> str:
+    body = f"""
+    <section class="sp-hero violet">
+      <span class="sp-hero-kicker">ABOUT YASIREADING · 关于本站</span>
+      <h1>打造更纯粹、更高效的雅思每日外刊精读工具</h1>
+      <p>YasiReading（yasireading.com）是一个面向雅思及学术英语学习者的免费在线精读平台。我们致力于将权威国际科学人文外刊、剑桥真题高频同义词库与智能长难句拆解融为一体，让备考者每天打开浏览器即可沉浸式练阅读、提语速。</p>
+    </section>
+
+    <article class="sp-card">
+      <h2>我们解决什么问题？</h2>
+      <p>许多雅思考生在刷完剑桥真题后，常常面临「没有贴合真题话题的新鲜阅读素材」、「直接读外刊生词太多容易劝退」、「读完一遍不知道考官会从哪句话出同义替换」三大痛点。YasiReading 围绕真实雅思考试规律，构建了五大核心能力：</p>
+      <ul>
+        <li><strong>每日北京时间 00:00 自动更新 10 篇外刊：</strong>精选覆盖自然生态、前沿科技、医疗心理、历史考古、教育语言、艺术文化、商业经济等 10 大雅思阅读高频话题的学术英文文章。</li>
+        <li><strong>702 组雅思真题同义词自动高亮与词典：</strong>内置源自剑桥雅思 4–20 真题与机经的 702 组同义词簇，在文章正文中自动识别考点词，并提供完整的 <a href="/synonyms">在线同义词替换词典</a> 供系统背诵。</li>
+        <li><strong>一键点击发音与 4 档难度阶梯：</strong>支持点击任意英文单词即刻朗读与中英释义查询；针对不同基础学习者提供「原版 / 雅思 6.5 / 高中 / 初中」四档可读性改写，循序渐进过渡到外刊原版。</li>
+        <li><strong>Top 5 长难句智能拆解与 WPM 语速计时：</strong>自动提取每篇最难的 5 句学术长难句，标注主干、从句结构与意群断句，并结合计时器量化你的真实阅读语速。</li>
+        <li><strong>极简零打扰与隐私优先设计：</strong>无需强制注册登录，您的生词本、阅读打卡记录与语速战绩均安全保存在您自己的浏览器本地，开箱即用。</li>
+      </ul>
+    </article>
+
+    <article class="sp-card">
+      <h2>联系与反馈</h2>
+      <p>本站由独立英语学习工具开发者持续维护与优化。如果您在使用过程中发现词库释义勘误、功能建议，或有任何合作与版权相关事宜，欢迎随时发送邮件至：<a href="mailto:{html.escape(CONTACT_EMAIL)}">{html.escape(CONTACT_EMAIL)}</a>，或访问 <a href="/contact">联系我们页面</a>。</p>
+    </article>
+    """
+    return _render_shell(
+        title="关于我们 — YasiReading 雅思每日精读训练营",
+        description="了解 YasiReading（yasireading.com）的产品理念：每日自动更新10篇雅思话题权威外刊、702组剑桥真题同义词高亮、长难句拆解与4档难度调节。",
+        canonical_path="/about",
+        active_nav="about",
+        body_html=body,
+    )
+
+
+def render_privacy_page() -> str:
+    today = datetime.now(BJ_TZ).strftime("%Y年%m月%d日")
+    body = f"""
+    <section class="sp-hero">
+      <span class="sp-hero-kicker">PRIVACY POLICY · 隐私保护承诺</span>
+      <h1>隐私政策（Privacy Policy）</h1>
+      <p>最后更新日期：{today} · 适用域名：yasireading.com。我们高度重视您的个人隐私与数据安全，请在使用本站前仔细阅读本政策。</p>
+    </section>
+
+    <article class="sp-card">
+      <h2>1. 我们收集的信息与本地存储机制</h2>
+      <p>YasiReading 无需您注册账号或提交姓名、手机号、身份证号等敏感个人信息即可免费使用全部精读功能。</p>
+      <ul>
+        <li><strong>浏览器本地存储（localStorage）：</strong>您的「我的生词本」、阅读完成记录、WPM 语速统计、字号与视觉主题偏好仅保存在您当前设备的浏览器本地，不会上传或与其他用户共享。您可以随时通过浏览器清除站点数据将其彻底删除。</li>
+        <li><strong>标准访问日志：</strong>为保障服务器稳定运行、防范恶意爬虫与统计基础访问健康度，服务器可能会记录匿名的常规技术信息（如访问时间、请求路径、浏览器类型与状态码）。</li>
+      </ul>
+
+      <h2>2. Cookie 与 Google AdSense 第三方广告服务声明</h2>
+      <p>为了维持本站的免费运营、服务器维护与内容持续更新，本站可能会接入 <strong>Google AdSense</strong> 等第三方广告服务商展示相关广告：</p>
+      <ul>
+        <li>第三方供应商（包括 Google）会使用 Cookie 根据您此前对本网站或其他网站的访问记录来投放广告。</li>
+        <li>Google 使用广告 Cookie 可使其自身及其合作伙伴根据您对本网站和/或互联网上其他网站的访问情况向您投放个性化广告。</li>
+        <li><strong>如何选择退出个性化广告：</strong>您可以随时访问 <a href="https://www.google.com/settings/ads" target="_blank" rel="noopener noreferrer">Google 广告设置（Ads Settings）</a> 选择停用个性化广告，也可以访问 <a href="https://www.aboutads.info/choices/" target="_blank" rel="noopener noreferrer">www.aboutads.info</a> 管理第三方供应商用于个性化广告的 Cookie。</li>
+        <li>有关 Google 如何在合作伙伴网站上使用数据的更多详情，请参阅 <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">Google 隐私权和条款</a>。</li>
+      </ul>
+
+      <h2>3. 第三方外部链接与词典接口</h2>
+      <p>本站每日精选文章均附带指向原始权威外刊网站的外部链接（如 The Guardian、ScienceDaily、Smithsonian Magazine、BBC、Aeon、Phys.org 等），并提供在线单词查询与翻译功能。当您点击外部链接跳转至第三方网站时，将适用对应第三方网站的隐私政策，本站无法控制第三方网站的内容与隐私实践。</p>
+
+      <h2>4. 政策更新与联系方式</h2>
+      <p>我们可能会随业务调整或法律法规变化适时修订本隐私政策，修订后的版本将在本页面公布并即时生效。如您对本隐私政策有任何疑问，请通过邮箱联系我们：<a href="mailto:{html.escape(CONTACT_EMAIL)}">{html.escape(CONTACT_EMAIL)}</a>。</p>
+    </article>
+    """
+    return _render_shell(
+        title="隐私政策（Privacy Policy）— YasiReading",
+        description="YasiReading（yasireading.com）隐私政策，说明本地存储机制、Cookie 使用方式以及 Google AdSense 第三方广告隐私条款与退订途径。",
+        canonical_path="/privacy",
+        active_nav="about",
+        body_html=body,
+    )
+
+
+def render_disclaimer_page() -> str:
+    body = f"""
+    <section class="sp-hero emerald">
+      <span class="sp-hero-kicker">COPYRIGHT &amp; EDITORIAL SOURCES · 版权声明</span>
+      <h1>版权与外刊来源声明</h1>
+      <p>YasiReading 严格尊重国际媒体与内容创作者的知识产权，所有学习素材均注明出处并提供原文直达链接。</p>
+    </section>
+
+    <article class="sp-card">
+      <h2>1. 外刊文章来源与版权归属</h2>
+      <p>本站「每日精选 10 篇」模块通过公开的 RSS / Atom 订阅源，自动化筛选与雅思学术阅读话题高度吻合的科普、文化、自然与社科类文章节选，来源包括但不限于：</p>
+      <ul>
+        <li><strong>The Guardian</strong>（英国《卫报》科学、环境、文化与科技板块）</li>
+        <li><strong>ScienceDaily</strong>（国际前沿科学研究速递）</li>
+        <li><strong>Smithsonian Magazine</strong>（史密森尼学会历史、自然与人文杂志）</li>
+        <li><strong>BBC Science &amp; Environment</strong>（BBC 科学、自然与健康频道）</li>
+        <li><strong>Aeon Essays</strong>（深度哲学、心理学与社会科学随笔）</li>
+        <li><strong>Phys.org</strong>（物理、地球科学、生物学与工程前沿资讯）</li>
+      </ul>
+      <p>所有外刊原文的著作权均完整归属于原作者及对应出版机构。本站仅截取适配雅思单篇精读训练长度的节选用于<strong>英语教学与学习辅助（Fair Use / 教育研究用途）</strong>，并在每篇文章顶部与文末清晰标明媒体来源及「查看原文 ↗」直达链接，鼓励读者支持并订阅原刊。</p>
+
+      <h2>2. 本站原创内容版权</h2>
+      <p>除上述标明来源的外刊原文节选外，本站自主研发与整理的以下内容均属 YasiReading 原创作品，受相关知识产权法律保护：</p>
+      <ul>
+        <li>702 组雅思阅读真题高频同义词替换词库与考点注释（<a href="/synonyms">/synonyms</a>）</li>
+        <li>雅思阅读提速精读方法论与长难句剖析指南（<a href="/guides">/guides</a>）</li>
+        <li>文章自动化考点标注算法、长难句主干拆解引擎及 4 档难度教学改写功能</li>
+      </ul>
+
+      <h2>3. 版权通知与快速下架通道（DMCA / Takedown）</h2>
+      <p>如果您是任何内容的合法版权方，认为本站展示的某篇节选侵犯了您的合法权益，请发送邮件至 <a href="mailto:{html.escape(CONTACT_EMAIL)}">{html.escape(CONTACT_EMAIL)}</a> 并附上对应链接与权属说明，我们将在收到通知后的 <strong>24 小时内</strong> 核实并立即移除相关内容。</p>
+    </article>
+    """
+    return _render_shell(
+        title="版权与外刊来源声明 — YasiReading",
+        description="YasiReading（yasireading.com）外刊来源说明、原创词库与方法论版权声明，以及版权方快速联系通道。",
+        canonical_path="/disclaimer",
+        active_nav="about",
+        body_html=body,
+    )
+
+
+def render_contact_page() -> str:
+    body = f"""
+    <section class="sp-hero violet">
+      <span class="sp-hero-kicker">CONTACT US · 联系与合作</span>
+      <h1>联系我们</h1>
+      <p>无论是词库纠错、功能许愿、使用咨询，还是留学备考内容合作，我们都非常欢迎您的来信。</p>
+    </section>
+
+    <article class="sp-card">
+      <h2>官方联系邮箱</h2>
+      <p style="font-size:17px;">
+        <strong>电子邮件：</strong>
+        <a href="mailto:{html.escape(CONTACT_EMAIL)}" style="font-weight:700;">{html.escape(CONTACT_EMAIL)}</a>
+      </p>
+      <p>我们通常会在 <strong>1–2 个工作日内</strong> 回复您的邮件。</p>
+
+      <h3>欢迎来信沟通的事项</h3>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>学习反馈与功能建议</strong>
+          <p style="margin:0;">希望增加新的雅思话题外刊源、词库勘误或新的精读辅助工具？欢迎直接告诉我们。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>版权与内容合规联系</strong>
+          <p style="margin:0;">如涉及外刊引用、数据来源标注或任何版权下架请求，请邮件注明「版权联系」，我们将优先在 24 小时内处理。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>教育机构与友链合作</strong>
+          <p style="margin:0;">欢迎优质英语学习博客、雅思备考社群、留学工具与我们交流互助或洽谈赞助合作。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>快速回到学习</strong>
+          <p style="margin:0;">前往 <a href="/">今日 10 篇外刊精读</a> 或 <a href="/synonyms">702 组同义词词典</a> 继续今日打卡。</p>
+        </div>
+      </div>
+    </article>
+    """
+    return _render_shell(
+        title="联系我们 — YasiReading",
+        description="联系 YasiReading（yasireading.com）团队：获取学习支持、提交功能建议、词库勘误、版权通知或商务合作。",
+        canonical_path="/contact",
+        active_nav="about",
+        body_html=body,
+    )

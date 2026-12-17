@@ -605,6 +605,18 @@ function renderReaderView() {
       </div>
       <button class="btn btn-topic" id="bottomFinishBtn">完成并阅读下一篇</button>
     </div>
+
+    <footer class="site-mini-footer">
+      <span>YasiReading (yasireading.com) · 每日雅思精读训练营</span>
+      <nav class="site-mini-links" aria-label="页脚导航">
+        <a href="/synonyms">702组同义词典</a>
+        <a href="/guides">提分攻略</a>
+        <a href="/about">关于本站</a>
+        <a href="/privacy">隐私政策</a>
+        <a href="/disclaimer">版权声明</a>
+        <a href="/contact">联系我们</a>
+      </nav>
+    </footer>
   `;
 
   $("readerPane").scrollTop = 0;

@@ -31,6 +31,18 @@ from ielts_nlp import (
     get_lexicon,
 )
 from text_simplifier import adapt_article_difficulty
+from site_pages import (
+    adsense_head_tag,
+    render_about_page,
+    render_ads_txt,
+    render_contact_page,
+    render_disclaimer_page,
+    render_guides_page,
+    render_privacy_page,
+    render_robots_txt,
+    render_sitemap_xml,
+    render_synonyms_page,
+)
 
 STATIC_DIR = os.path.join(APP_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
@@ -344,6 +356,18 @@ class IELTSHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
 
+    def _send_text(self, text: str, content_type: str = "text/html; charset=utf-8", status: int = 200):
+        body = text.encode("utf-8")
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            pass
+
     def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
         if length <= 0:
@@ -398,6 +422,36 @@ class IELTSHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        # SEO, AdSense & SSR Original Content Pages
+        if path == "/robots.txt":
+            self._send_text(render_robots_txt(), "text/plain; charset=utf-8")
+            return
+        if path == "/ads.txt":
+            self._send_text(render_ads_txt(), "text/plain; charset=utf-8")
+            return
+        if path == "/sitemap.xml":
+            self._send_text(render_sitemap_xml(), "application/xml; charset=utf-8")
+            return
+        if path in ("/synonyms", "/synonyms/"):
+            lex, _ = get_lexicon()
+            self._send_text(render_synonyms_page(lex), "text/html; charset=utf-8")
+            return
+        if path in ("/guides", "/guides/"):
+            self._send_text(render_guides_page(), "text/html; charset=utf-8")
+            return
+        if path in ("/about", "/about/"):
+            self._send_text(render_about_page(), "text/html; charset=utf-8")
+            return
+        if path in ("/privacy", "/privacy/"):
+            self._send_text(render_privacy_page(), "text/html; charset=utf-8")
+            return
+        if path in ("/disclaimer", "/disclaimer/"):
+            self._send_text(render_disclaimer_page(), "text/html; charset=utf-8")
+            return
+        if path in ("/contact", "/contact/"):
+            self._send_text(render_contact_page(), "text/html; charset=utf-8")
+            return
+
         # Serve static files
         if path == "/" or path == "/index.html":
             rel = "index.html"
@@ -414,6 +468,9 @@ class IELTSHandler(BaseHTTPRequestHandler):
         ctype, _ = mimetypes.guess_type(safe_path)
         with open(safe_path, "rb") as f:
             data = f.read()
+        if rel == "index.html":
+            html_str = data.decode("utf-8").replace("<!-- ADSENSE_HEAD -->", adsense_head_tag())
+            data = html_str.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", (ctype or "application/octet-stream") + ("; charset=utf-8" if (ctype or "").startswith("text/") or (ctype or "").endswith("javascript") else ""))
         self.send_header("Content-Length", str(len(data)))
