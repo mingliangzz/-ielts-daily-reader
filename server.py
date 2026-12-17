@@ -29,15 +29,25 @@ from ielts_nlp import (
     IELTS_TOPICS,
     analyze_single_sentence,
     get_lexicon,
+    get_mode_lexicon,
+)
+from exam_modes import (
+    EXAM_MODES,
+    VALID_MODES,
+    normalize_mode,
 )
 from text_simplifier import adapt_article_difficulty
 from site_pages import (
     adsense_head_tag,
+    get_adsense_client_id,
     render_about_page,
     render_ads_txt,
+    render_cet_page,
     render_contact_page,
     render_disclaimer_page,
     render_guides_page,
+    render_ielts_g_page,
+    render_kaoyan_page,
     render_privacy_page,
     render_robots_txt,
     render_sitemap_xml,
@@ -54,8 +64,28 @@ DICT_CACHE_PATH = os.path.join(DATA_DIR, "dict_cache.json")
 TRANS_CACHE_PATH = os.path.join(DATA_DIR, "trans_cache.json")
 
 _LOCK = threading.RLock()
-_REFRESHING = False
+_REFRESHING_MODES = set()
+_LAST_CRAWL_TS = {}  # mode -> unix timestamp of last manual crawl (cooldown guard)
+_MAX_DAILY_BATCHES = 3
+_REFRESH_COOLDOWN_SEC = 120
 _TTS_CACHE = {}  # (word_lower, accent) -> bytes (LRU capped at 400)
+_PAGE_CACHE = {}  # (route, adsense_id) -> rendered HTML string (0% CPU repeated hits)
+
+
+def _daily_cache_path(mode: str = "ielts_a") -> str:
+    m = normalize_mode(mode)
+    if m == "ielts_a":
+        return DAILY_CACHE_PATH
+    return os.path.join(DATA_DIR, f"daily_cache_{m}.json")
+
+
+def _get_cached_page(route: str, builder):
+    key = (route, get_adsense_client_id())
+    html_str = _PAGE_CACHE.get(key)
+    if html_str is None:
+        html_str = builder()
+        _PAGE_CACHE[key] = html_str
+    return html_str
 
 
 def fetch_tts_audio(word: str, accent: str = "uk") -> bytes:
@@ -145,90 +175,195 @@ def get_next_beijing_midnight_iso() -> str:
     return tomorrow.isoformat()
 
 
-def get_daily_fast() -> tuple:
-    """
-    Stale-While-Revalidate: return cached articles immediately (<50ms) so the page NEVER stalls.
-    If the cache is from a previous Beijing day, trigger a background refresh thread automatically!
-    """
-    today = beijing_today_str()
-    with _LOCK:
-        cache = _load_json(DAILY_CACHE_PATH, None)
-        already_refreshing = _REFRESHING
+def _normalize_cache_batches(cache: dict) -> list:
+    """Return list of batch dicts [{batch_num, refreshed_at, articles}, ...] backward-compatibly."""
+    if not cache:
+        return []
+    batches = cache.get("batches")
+    if isinstance(batches, list) and batches:
+        return batches
+    arts = cache.get("articles") or []
+    if arts:
+        return [{
+            "batch_num": int(cache.get("batch_num", 1)),
+            "refreshed_at": cache.get("refreshed_at", ""),
+            "articles": arts,
+        }]
+    return []
 
-    if cache and len(cache.get("articles", [])) >= 6:
+
+def _select_batch_payload(cache: dict, requested_batch: int = 1) -> dict:
+    """Pick the specific batch requested by this individual user without affecting other users."""
+    batches = _normalize_cache_batches(cache)
+    if not batches:
+        return {
+            "beijing_date": cache.get("beijing_date", beijing_today_str()) if cache else beijing_today_str(),
+            "refreshed_at": cache.get("refreshed_at", "") if cache else "",
+            "batch_num": 1,
+            "total_batches": 0,
+            "articles": [],
+        }
+    idx = max(0, min(len(batches) - 1, int(requested_batch or 1) - 1))
+    chosen = batches[idx]
+    return {
+        "beijing_date": cache.get("beijing_date", beijing_today_str()),
+        "refreshed_at": chosen.get("refreshed_at") or cache.get("refreshed_at", ""),
+        "batch_num": idx + 1,
+        "total_batches": len(batches),
+        "articles": chosen.get("articles", []),
+    }
+
+
+def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
+    """
+    Stale-While-Revalidate: return this user's requested batch immediately (<30ms).
+    If the cache is from a previous Beijing day, trigger a background reset refresh automatically!
+    """
+    m = normalize_mode(mode)
+    today = beijing_today_str()
+    cpath = _daily_cache_path(m)
+    with _LOCK:
+        cache = _load_json(cpath, None)
+        already_refreshing = m in _REFRESHING_MODES
+
+    batches = _normalize_cache_batches(cache)
+    if batches and len(batches[0].get("articles", [])) >= 6:
         if cache.get("beijing_date") != today and not already_refreshing:
-            threading.Thread(target=refresh_daily_articles, kwargs={"force": True}, daemon=True).start()
-            return cache, True
-        return cache, already_refreshing
+            threading.Thread(
+                target=refresh_daily_articles,
+                kwargs={"force": True, "mode": m, "reset_day": True},
+                daemon=True,
+            ).start()
+            return _select_batch_payload(cache, batch), True
+        return _select_batch_payload(cache, batch), already_refreshing
 
-    # Only block if no cache exists at all (brand-new install)
-    fresh = refresh_daily_articles(force=True)
-    return fresh, False
+    fresh = refresh_daily_articles(force=True, mode=m, reset_day=True)
+    return _select_batch_payload(fresh, 1), False
 
 
-def refresh_daily_articles(force: bool = False) -> dict:
-    """Fetch 10 fresh curated IELTS articles and update daily_cache.json."""
-    global _REFRESHING
+def refresh_daily_articles(
+    force: bool = False,
+    mode: str = "ielts_a",
+    current_batch: int = 0,
+    reset_day: bool = False,
+) -> dict:
+    """
+    Multi-user isolated batch pool refresh:
+    - Midnight / new Beijing day (`reset_day=True`): creates fresh Batch 1 for the new day.
+    - User manual refresh (`reset_day=False`):
+        1) If a next batch already exists in today's pool, return it instantly (<20ms) for THIS user only.
+        2) Otherwise, if pool < _MAX_DAILY_BATCHES and cooldown passed, crawl & APPEND a new batch
+           (NEVER overwriting existing batches so other visitors are 100% unaffected!).
+        3) If pool is full (3 batches) or within cooldown, cycle cleanly through existing batches!
+    """
+    m = normalize_mode(mode)
     today = beijing_today_str()
+    cpath = _daily_cache_path(m)
 
     with _LOCK:
-        cache = _load_json(DAILY_CACHE_PATH, None)
-        if not force and cache and cache.get("beijing_date") == today and len(cache.get("articles", [])) >= 6:
-            return cache
-        if _REFRESHING:
-            # Wait briefly if another thread is already refreshing
-            pass
-        _REFRESHING = True
+        cache = _load_json(cpath, None)
+        is_same_day = bool(cache and cache.get("beijing_date") == today)
+        batches = _normalize_cache_batches(cache) if is_same_day else []
+
+        # Manual user click: check if next batch ALREADY exists in pool -> 0ms switch, zero impact on others!
+        if not reset_day and is_same_day and batches:
+            if current_batch and current_batch < len(batches):
+                return {"_cache": cache, "_selected_batch": current_batch + 1, "_note": "cached_next"}
+
+            # Pool already at max daily batches (3 x 10 = 30 articles/day per mode) -> cycle cleanly
+            if len(batches) >= _MAX_DAILY_BATCHES:
+                next_b = (current_batch % len(batches)) + 1 if current_batch else 1
+                return {"_cache": cache, "_selected_batch": next_b, "_note": "cycled_pool"}
+
+            # Cooldown / concurrent crawl protection so Render Free tier can never be flooded
+            now_ts = time.time()
+            last_ts = _LAST_CRAWL_TS.get(m, 0)
+            if m in _REFRESHING_MODES or (now_ts - last_ts < _REFRESH_COOLDOWN_SEC and len(batches) >= 1):
+                wait_s = max(5, int(_REFRESH_COOLDOWN_SEC - (now_ts - last_ts)))
+                next_b = (current_batch % len(batches)) + 1 if len(batches) > 1 else 1
+                return {
+                    "_cache": cache,
+                    "_selected_batch": next_b,
+                    "_note": f"cooldown:{wait_s}",
+                }
+
+        if not force and is_same_day and batches and len(batches[0].get("articles", [])) >= 6:
+            return {"_cache": cache, "_selected_batch": 1, "_note": "already_fresh"}
+
+        if m in _REFRESHING_MODES and cache and _normalize_cache_batches(cache):
+            return {"_cache": cache, "_selected_batch": 1, "_note": "busy"}
+
+        _REFRESHING_MODES.add(m)
+        if not reset_day:
+            _LAST_CRAWL_TS[m] = time.time()
 
     try:
         st = get_user_state()
-        seen_urls = set(st.get("seen_urls", []))
-        if force and cache:
-            for a in cache.get("articles", []):
+        seen_key = "seen_urls" if m == "ielts_a" else f"seen_urls_{m}"
+        seen_urls = set(st.get(seen_key, []))
+        # Exclude URLs already in today's batches so each batch has brand-new articles!
+        for b in batches:
+            for a in b.get("articles", []):
                 if a.get("url"):
                     seen_urls.add(a["url"])
 
-        articles = fetch_curated_articles(target_count=10, exclude_urls=seen_urls)
+        articles = fetch_curated_articles(target_count=10, exclude_urls=seen_urls, mode=m)
         if not articles:
-            print("[refresh_daily_articles] Warning: fetch_curated_articles returned 0 articles; using cached fallback if available.")
-            # Fallback to existing cache if network hiccupped
-            if cache and cache.get("articles"):
-                return cache
-            raise RuntimeError("Failed to fetch live articles from internet feeds.")
+            print(f"[refresh_daily_articles:{m}] Warning: 0 articles fetched; keeping existing cache.")
+            if cache and _normalize_cache_batches(cache):
+                return {"_cache": cache, "_selected_batch": 1, "_note": "fallback"}
+            raise RuntimeError(f"Failed to fetch live articles for mode={m}.")
 
-        batch_num = 1
-        if cache and cache.get("beijing_date") == today:
-            batch_num = cache.get("batch_num", 1) + 1
-
-        new_cache = {
-            "beijing_date": today,
-            "refreshed_at": beijing_now().strftime("%Y-%m-%d %H:%M:%S"),
-            "batch_num": batch_num,
-            "articles": articles,
-        }
+        now_str = beijing_now().strftime("%Y-%m-%d %H:%M:%S")
         with _LOCK:
-            _save_json(DAILY_CACHE_PATH, new_cache)
-            # Update seen URLs rolling window (keep latest 120 so after many refreshes older feeds can cycle)
+            # Reload latest cache inside lock in case another batch updated
+            latest_cache = _load_json(cpath, None)
+            if not reset_day and latest_cache and latest_cache.get("beijing_date") == today:
+                latest_batches = _normalize_cache_batches(latest_cache)
+            else:
+                latest_batches = []
+
+            new_batch_num = len(latest_batches) + 1
+            new_batch_obj = {
+                "batch_num": new_batch_num,
+                "refreshed_at": now_str,
+                "articles": articles,
+            }
+            latest_batches.append(new_batch_obj)
+            # Cap at _MAX_DAILY_BATCHES
+            latest_batches = latest_batches[:_MAX_DAILY_BATCHES]
+
+            new_cache = {
+                "mode": m,
+                "beijing_date": today,
+                "refreshed_at": now_str,
+                "batch_num": len(latest_batches),
+                "articles": latest_batches[0]["articles"],  # Batch 1 stays stable for new visitors!
+                "batches": latest_batches,
+            }
+            _save_json(cpath, new_cache)
+
             updated_seen = list(seen_urls)
             for a in articles:
                 u = a.get("url")
                 if u and u not in seen_urls:
                     updated_seen.append(u)
-            st["seen_urls"] = updated_seen[-120:]
+            st[seen_key] = updated_seen[-120:]
             save_user_state(st)
-        return new_cache
+        return {"_cache": new_cache, "_selected_batch": len(latest_batches), "_note": "appended_fresh"}
     finally:
         with _LOCK:
-            _REFRESHING = False
+            _REFRESHING_MODES.discard(m)
 
 
-def lookup_word(word: str) -> dict:
-    """Lookup any English word: IELTS lexicon + Youdao Chinese + Free Dictionary API phonetic/audio."""
+def lookup_word(word: str, mode: str = "ielts_a") -> dict:
+    """Lookup any English word: mode-tailored lexicon + Youdao Chinese + Free Dictionary API phonetic/audio."""
     w_clean = word.strip().strip(".,;:!?\"'()[]—–-").lower()
     if not w_clean:
         return {"word": word, "error": "empty"}
 
-    lex, _ = get_lexicon()
+    m = normalize_mode(mode)
+    lex, _ = get_mode_lexicon(m)
     ielts_info = None
     cid = lex["word_index"].get(w_clean) or lex["phrase_index"].get(w_clean)
     if cid:
@@ -373,18 +508,23 @@ def translate_en_to_zh(text: str) -> str:
 
 
 def _beijing_midnight_scheduler():
-    """Daemon thread that auto-refreshes daily articles right after 00:00 Beijing Time (UTC+8)."""
+    """Daemon thread that auto-refreshes each mode SEQUENTIALLY after 00:00 Beijing Time (Render-friendly)."""
     while True:
-        time.sleep(60)
+        time.sleep(90)
         try:
             today = beijing_today_str()
-            cache = _load_json(DAILY_CACHE_PATH, None)
-            if not cache or cache.get("beijing_date") != today:
-                print(f"[Auto-Refresh] New Beijing day detected ({today}), fetching 10 fresh IELTS articles...")
-                refresh_daily_articles(force=True)
-                print(f"[Auto-Refresh] Completed for {today}!")
+            for m in VALID_MODES:
+                cache = _load_json(_daily_cache_path(m), None)
+                if not cache or cache.get("beijing_date") != today:
+                    print(f"[Auto-Refresh] New Beijing day ({today}) for mode={m}, fetching 10 fresh articles...")
+                    try:
+                        refresh_daily_articles(force=True, mode=m, reset_day=True)
+                        print(f"[Auto-Refresh] Completed mode={m} for {today}!")
+                    except Exception as e:
+                        print(f"[Auto-Refresh:{m}] Error: {e}")
+                    time.sleep(8)  # Gentle stagger so Render Free tier CPU/RAM stays super low
         except Exception as e:
-            print(f"[Auto-Refresh] Error: {e}")
+            print(f"[Auto-Refresh] Loop error: {e}")
 
 
 class IELTSHandler(BaseHTTPRequestHandler):
@@ -431,17 +571,26 @@ class IELTSHandler(BaseHTTPRequestHandler):
 
         if path == "/api/daily":
             try:
-                cache, is_refreshing = get_daily_fast()
+                m = normalize_mode((qs.get("mode") or ["ielts_a"])[0])
+                try:
+                    req_batch = max(1, int((qs.get("batch") or ["1"])[0]))
+                except Exception:
+                    req_batch = 1
+                batch_data, is_refreshing = get_daily_fast(mode=m, batch=req_batch)
                 st = get_user_state()
                 self._send_json({
-                    "beijing_date": cache["beijing_date"],
+                    "mode": m,
+                    "mode_info": EXAM_MODES[m],
+                    "all_modes": [EXAM_MODES[k] for k in VALID_MODES],
+                    "beijing_date": batch_data["beijing_date"],
                     "beijing_now": beijing_now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "refreshed_at": cache["refreshed_at"],
+                    "refreshed_at": batch_data["refreshed_at"],
                     "next_refresh_iso": get_next_beijing_midnight_iso(),
-                    "batch_num": cache.get("batch_num", 1),
+                    "batch_num": batch_data.get("batch_num", 1),
+                    "total_batches": batch_data.get("total_batches", 1),
                     "refreshing": is_refreshing,
                     "topics": IELTS_TOPICS,
-                    "articles": cache["articles"],
+                    "articles": batch_data["articles"],
                     "user_state": {
                         "read_articles": st.get("read_articles", {}),
                         "saved_vocab": st.get("saved_vocab", {}),
@@ -453,13 +602,15 @@ class IELTSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/lexicon":
-            lex, _ = get_lexicon()
-            self._send_json({"clusters": lex["clusters"]})
+            m = normalize_mode((qs.get("mode") or ["ielts_a"])[0])
+            lex, _ = get_mode_lexicon(m)
+            self._send_json({"mode": m, "clusters": lex["clusters"]})
             return
 
         if path == "/api/lookup":
             w = (qs.get("word") or [""])[0]
-            self._send_json(lookup_word(w))
+            m = normalize_mode((qs.get("mode") or ["ielts_a"])[0])
+            self._send_json(lookup_word(w, mode=m))
             return
 
         if path == "/api/tts":
@@ -502,23 +653,44 @@ class IELTSHandler(BaseHTTPRequestHandler):
             self._send_text(render_sitemap_xml(), "application/xml; charset=utf-8")
             return
         if path in ("/synonyms", "/synonyms/"):
-            lex, _ = get_lexicon()
-            self._send_text(render_synonyms_page(lex), "text/html; charset=utf-8")
+            html_out = _get_cached_page("/synonyms", lambda: render_synonyms_page(get_lexicon()[0]))
+            self._send_text(html_out, "text/html; charset=utf-8")
+            return
+        if path in ("/ielts-g", "/ielts-g/"):
+            def _build_g():
+                lex_g, _ = get_mode_lexicon("ielts_g")
+                items = sorted(lex_g.get("mode_only_clusters", {}).values(), key=lambda c: int(c["id"]))
+                return render_ielts_g_page(items)
+            self._send_text(_get_cached_page("/ielts-g", _build_g), "text/html; charset=utf-8")
+            return
+        if path in ("/cet", "/cet/"):
+            def _build_cet():
+                lex_c, _ = get_mode_lexicon("cet")
+                items = sorted(lex_c.get("mode_only_clusters", {}).values(), key=lambda c: int(c["id"]))
+                return render_cet_page(items)
+            self._send_text(_get_cached_page("/cet", _build_cet), "text/html; charset=utf-8")
+            return
+        if path in ("/kaoyan", "/kaoyan/"):
+            def _build_ky():
+                lex_k, _ = get_mode_lexicon("kaoyan")
+                items = sorted(lex_k.get("mode_only_clusters", {}).values(), key=lambda c: int(c["id"]))
+                return render_kaoyan_page(items)
+            self._send_text(_get_cached_page("/kaoyan", _build_ky), "text/html; charset=utf-8")
             return
         if path in ("/guides", "/guides/"):
-            self._send_text(render_guides_page(), "text/html; charset=utf-8")
+            self._send_text(_get_cached_page("/guides", render_guides_page), "text/html; charset=utf-8")
             return
         if path in ("/about", "/about/"):
-            self._send_text(render_about_page(), "text/html; charset=utf-8")
+            self._send_text(_get_cached_page("/about", render_about_page), "text/html; charset=utf-8")
             return
         if path in ("/privacy", "/privacy/"):
-            self._send_text(render_privacy_page(), "text/html; charset=utf-8")
+            self._send_text(_get_cached_page("/privacy", render_privacy_page), "text/html; charset=utf-8")
             return
         if path in ("/disclaimer", "/disclaimer/"):
-            self._send_text(render_disclaimer_page(), "text/html; charset=utf-8")
+            self._send_text(_get_cached_page("/disclaimer", render_disclaimer_page), "text/html; charset=utf-8")
             return
         if path in ("/contact", "/contact/"):
-            self._send_text(render_contact_page(), "text/html; charset=utf-8")
+            self._send_text(_get_cached_page("/contact", render_contact_page), "text/html; charset=utf-8")
             return
 
         # Serve static files
@@ -557,15 +729,27 @@ class IELTSHandler(BaseHTTPRequestHandler):
 
         if path == "/api/refresh":
             try:
-                cache = refresh_daily_articles(force=True)
+                qs_post = parse_qs(parsed.query)
+                m = normalize_mode(body.get("mode") or (qs_post.get("mode") or ["ielts_a"])[0])
+                try:
+                    cur_batch = int(body.get("current_batch") or 1)
+                except Exception:
+                    cur_batch = 1
+                res = refresh_daily_articles(force=True, mode=m, current_batch=cur_batch, reset_day=False)
+                batch_data = _select_batch_payload(res["_cache"], res["_selected_batch"])
                 st = get_user_state()
                 self._send_json({
-                    "beijing_date": cache["beijing_date"],
+                    "mode": m,
+                    "mode_info": EXAM_MODES[m],
+                    "all_modes": [EXAM_MODES[k] for k in VALID_MODES],
+                    "beijing_date": batch_data["beijing_date"],
                     "beijing_now": beijing_now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "refreshed_at": cache["refreshed_at"],
+                    "refreshed_at": batch_data["refreshed_at"],
                     "next_refresh_iso": get_next_beijing_midnight_iso(),
-                    "batch_num": cache.get("batch_num", 1),
-                    "articles": cache["articles"],
+                    "batch_num": batch_data.get("batch_num", 1),
+                    "total_batches": batch_data.get("total_batches", 1),
+                    "refresh_note": res.get("_note", ""),
+                    "articles": batch_data["articles"],
                     "user_state": {
                         "read_articles": st.get("read_articles", {}),
                         "saved_vocab": st.get("saved_vocab", {}),

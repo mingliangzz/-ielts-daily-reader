@@ -15,6 +15,13 @@ import os
 import re
 import sys
 from collections import Counter
+from exam_modes import (
+    CET_EXTRA_CLUSTERS,
+    EXAM_MODES,
+    IELTS_G_EXTRA_CLUSTERS,
+    KAOYAN_EXTRA_CLUSTERS,
+    normalize_mode,
+)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(APP_DIR, "data")
@@ -107,6 +114,21 @@ STOPWORDS = {
 
 # IELTS 10 Core Reading Topics with keyword detectors (for auto-classifying live web articles)
 IELTS_TOPICS = [
+    {
+        "id": "cn_culture",
+        "name": "中国传统文化与非遗",
+        "en": "Chinese Culture & Heritage",
+        "color": "#0F766E",
+        "keywords": [
+            "china", "chinese", "solar terms", "porcelain", "jingdezhen", "calligraphy",
+            "embroidery", "dunhuang", "mogao", "silk road", "tea ceremony", "tea culture",
+            "suzhou", "courtyard", "pavilion", "mortise", "acupuncture", "confucian", "taoist",
+            "dynasty", "tang", "song", "ming", "qing", "intangible cultural heritage",
+            "peking opera", "kunqu", "lunar", "spring festival", "lantern", "filial piety",
+            "traditional chinese medicine", "tcm", "bamboo", "guochao", "hanfu", "celadon",
+            "lacquerware", "scroll", "beijing", "hangzhou", "shanghai", "chengdu", "xi'an",
+        ],
+    },
     {
         "id": "ecology",
         "name": "生态、环境与气候",
@@ -380,6 +402,7 @@ def ensure_lexicon() -> dict:
 
 _LEXICON = None
 _PHRASE_REGEX = None
+_MODE_LEXICONS = {}
 
 
 def get_lexicon():
@@ -395,6 +418,86 @@ def get_lexicon():
             re.IGNORECASE,
         )
     return _LEXICON, _PHRASE_REGEX
+
+
+def _compile_extra_clusters(extra_tuples: list, start_id: int, allow_stopwords: bool = False):
+    clusters = {}
+    word_index = {}
+    phrase_index = {}
+    cid = start_id
+    for hw, cn, syns, freq, tag, note, part, sec in extra_tuples:
+        cid += 1
+        clusters[str(cid)] = {
+            "id": cid,
+            "headword": hw,
+            "cn": cn,
+            "synonyms": syns,
+            "freq": freq,
+            "tag": tag,
+            "note": note,
+            "part": part,
+            "section": sec,
+            "is_mode_core": True,
+        }
+        # Index headword forms first with high priority
+        for piece in re.split(r"[/↔,;]", hw):
+            term = _clean_term(piece)
+            if not term or not all(ord(c) < 128 for c in term):
+                continue
+            words = term.split()
+            if len(words) == 1:
+                w = words[0]
+                if len(w) < 3 or not re.match(r"^[a-z-]+$", w):
+                    continue
+                if not allow_stopwords and w in STOPWORDS:
+                    continue
+                for form in _generate_inflections(w):
+                    if not allow_stopwords and form in STOPWORDS:
+                        continue
+                    word_index[form] = cid
+            elif 2 <= len(words) <= 5 and all(re.match(r"^[a-z0-9'-]+$", w) for w in words):
+                phrase_index[term] = cid
+    return clusters, word_index, phrase_index
+
+
+def get_mode_lexicon(mode: str = "ielts_a"):
+    """Return (lexicon_dict, phrase_regex) tailored to the requested exam mode (cached in memory)."""
+    m = normalize_mode(mode)
+    base_lex, base_re = get_lexicon()
+    if m == "ielts_a":
+        return base_lex, base_re
+    if m in _MODE_LEXICONS:
+        return _MODE_LEXICONS[m]
+
+    if m == "ielts_g":
+        ex_c, ex_w, ex_p = _compile_extra_clusters(IELTS_G_EXTRA_CLUSTERS, 1000, allow_stopwords=False)
+    elif m == "cet":
+        ex_c, ex_w, ex_p = _compile_extra_clusters(CET_EXTRA_CLUSTERS, 2000, allow_stopwords=False)
+    else:  # kaoyan (allow curated 熟词僻义 headwords!)
+        ex_c, ex_w, ex_p = _compile_extra_clusters(KAOYAN_EXTRA_CLUSTERS, 3000, allow_stopwords=True)
+
+    merged_clusters = dict(base_lex["clusters"])
+    merged_clusters.update(ex_c)
+
+    # Mode-specific terms OVERRIDE base index so mode-authentic tags & meanings show first!
+    merged_widx = dict(base_lex["word_index"])
+    merged_widx.update(ex_w)
+
+    merged_pidx = dict(base_lex["phrase_index"])
+    merged_pidx.update(ex_p)
+
+    phrases = sorted(merged_pidx.keys(), key=len, reverse=True)
+    filtered = [p for p in phrases if p not in {"in the", "of the", "to the", "go up", "go down", "come down", "as well"}]
+    phrase_re = re.compile(r"\b(" + "|".join(re.escape(p) for p in filtered) + r")\b", re.IGNORECASE)
+
+    merged_lex = {
+        "clusters": merged_clusters,
+        "word_index": merged_widx,
+        "phrase_index": merged_pidx,
+        "mode_only_clusters": ex_c,
+    }
+    _MODE_LEXICONS[m] = (merged_lex, phrase_re)
+    return merged_lex, phrase_re
 
 
 def classify_topic(title: str, text: str, source_hint: str = "") -> dict:
@@ -579,17 +682,18 @@ def analyze_single_sentence(sentence: str) -> dict:
     }
 
 
-def analyze_article(title: str, paragraphs: list, source_hint: str = "") -> dict:
+def analyze_article(title: str, paragraphs: list, source_hint: str = "", mode: str = "ielts_a") -> dict:
     """
-    Full IELTS Reading analysis of an article:
-    - Word count & estimated reading time (at IELTS 7.5 target 220 WPM)
-    - Topic classification into 10 IELTS themes
-    - Highlighted paragraphs with embedded IELTS vocab cluster IDs
-    - Top IELTS vocabulary & synonym list for this article
+    Full Exam Reading analysis of an article tailored to mode (ielts_a / ielts_g / cet / kaoyan):
+    - Word count & estimated reading time based on mode target WPM
+    - Topic classification (including Chinese Traditional Culture for CET-4/6)
+    - Highlighted paragraphs with mode-tailored vocabulary cluster IDs
+    - Top vocabulary & synonym/熟词僻义 cards for this article
     - Top 5 Long & Complex Sentences with full breakdown
-    - Estimated IELTS Reading Band & Vocabulary Overlap %
+    - Mode-appropriate difficulty badge
     """
-    lex, phrase_re = get_lexicon()
+    exam_mode = normalize_mode(mode)
+    lex, phrase_re = get_mode_lexicon(exam_mode)
     widx = lex["word_index"]
     pidx = lex["phrase_index"]
     clusters = lex["clusters"]
@@ -599,6 +703,10 @@ def analyze_article(title: str, paragraphs: list, source_hint: str = "") -> dict
     word_count = len(all_words)
 
     topic = classify_topic(title, full_text, source_hint)
+    # In non-CET modes, only classify as cn_culture if strongly China-heritage focused;
+    # in CET mode, explicitly reward cn_culture classification when source_hint tags it
+    if exam_mode == "cet" and "cn_culture" in source_hint.lower():
+        topic = TOPIC_MAP["cn_culture"]
 
     # Scan paragraphs and annotate IELTS words/phrases
     matched_cluster_counts = Counter()
@@ -648,7 +756,7 @@ def analyze_article(title: str, paragraphs: list, source_hint: str = "") -> dict
             segments.append({"t": para[cursor:]})
         annotated_paragraphs.append({"raw": para, "segments": segments})
 
-    # Build deduplicated article vocabulary deck (prioritize ★★★ & frequency)
+    # Build deduplicated article vocabulary deck (prioritize mode-specific core words, then freq & count)
     vocab_list = []
     for cid, count in matched_cluster_counts.items():
         c = clusters[str(cid)]
@@ -663,8 +771,9 @@ def analyze_article(title: str, paragraphs: list, source_hint: str = "") -> dict
             "note": c["note"],
             "section": c["section"],
             "count": count,
+            "is_mode_core": bool(c.get("is_mode_core")),
         })
-    vocab_list.sort(key=lambda x: (-x["freq"], -x["count"], x["headword"]))
+    vocab_list.sort(key=lambda x: (not x["is_mode_core"], -x["freq"], -x["count"], x["headword"]))
 
     # Analyze all sentences and select top 5 complex IELTS sentences
     sents = split_sentences(full_text)
@@ -673,26 +782,48 @@ def analyze_article(title: str, paragraphs: list, source_hint: str = "") -> dict
     # Pick top 5 distinct complex sentences
     top_complex = analyzed_sents[:5]
 
-    # Compute IELTS difficulty & overlap metrics
+    # Compute exam difficulty & overlap metrics
     unique_ielts = len(vocab_list)
     total_ielts_tokens = sum(matched_cluster_counts.values())
     avg_sent_len = round(word_count / max(len(sents), 1), 1)
     # Overlap density per 100 words
     density = round((total_ielts_tokens / max(word_count, 1)) * 100, 1)
-    # IELTS Band estimation (6.5 - 8.5)
     raw_diff = (avg_sent_len - 14) * 0.08 + (density * 0.09) + (min(unique_ielts, 60) * 0.015)
-    if raw_diff >= 2.2:
-        band = "Band 8.0+"
-    elif raw_diff >= 1.6:
-        band = "Band 7.5"
-    elif raw_diff >= 1.1:
-        band = "Band 7.0"
-    else:
-        band = "Band 6.5"
 
-    target_minutes = max(2, round(word_count / 220))
+    if exam_mode == "ielts_g":
+        if word_count <= 580 and raw_diff < 1.7:
+            band = "G类 S1-2 实用"
+        elif raw_diff >= 1.9:
+            band = "G类 S3 冲刺"
+        else:
+            band = "G类 7.0+ 精读"
+    elif exam_mode == "cet":
+        if topic["id"] == "cn_culture":
+            band = "四六级 · 传统文化"
+        elif raw_diff >= 1.75:
+            band = "六级 CET-6"
+        else:
+            band = "四级 CET-4"
+    elif exam_mode == "kaoyan":
+        if raw_diff >= 1.9 or avg_sent_len >= 22.5:
+            band = "考研英语一"
+        else:
+            band = "考研英语二"
+    else:
+        if raw_diff >= 2.2:
+            band = "Band 8.0+"
+        elif raw_diff >= 1.6:
+            band = "Band 7.5"
+        elif raw_diff >= 1.1:
+            band = "Band 7.0"
+        else:
+            band = "Band 6.5"
+
+    target_wpm = EXAM_MODES[exam_mode]["target_wpm"]
+    target_minutes = max(2, round(word_count / target_wpm))
 
     return {
+        "mode": exam_mode,
         "topic": topic,
         "word_count": word_count,
         "sentence_count": len(sents),

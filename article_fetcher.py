@@ -21,6 +21,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from ielts_nlp import analyze_article, DATA_DIR
+from exam_modes import CET_CHINA_CULTURE_ARTICLES, MODE_FEEDS, normalize_mode
 
 BJ_TZ = timezone(timedelta(hours=8))
 
@@ -286,8 +287,9 @@ def _trim_to_ielts_length(paragraphs: list, max_words: int = 1150):
     return selected, excerpted
 
 
-def _fetch_and_analyze_candidate(cand: dict):
-    """Download full article, extract clean prose, and run IELTS NLP analysis."""
+def _fetch_and_analyze_candidate(cand: dict, mode: str = "ielts_a"):
+    """Download full article, extract clean prose, and run mode-tailored NLP analysis."""
+    m = normalize_mode(mode)
     paragraphs = []
     # Prefer live page fetch for complete prose (resilient retry)
     try:
@@ -302,16 +304,17 @@ def _fetch_and_analyze_candidate(cand: dict):
         paragraphs = _extract_paragraphs_from_html(cand["rss_content_html"], cand["url"])
 
     total_words = sum(len(p.split()) for p in paragraphs)
-    if total_words < 280 or len(paragraphs) < 4:
+    if total_words < 260 or len(paragraphs) < 4:
         return None
 
-    paragraphs, is_excerpt = _trim_to_ielts_length(paragraphs, max_words=1150)
+    max_w = 780 if m == "cet" else (950 if m == "ielts_g" else 1150)
+    paragraphs, is_excerpt = _trim_to_ielts_length(paragraphs, max_words=max_w)
 
-    analysis = analyze_article(cand["title"], paragraphs, cand.get("hint", ""))
-    if analysis["word_count"] < 260:
+    analysis = analyze_article(cand["title"], paragraphs, cand.get("hint", ""), mode=m)
+    if analysis["word_count"] < 240:
         return None
 
-    aid = hashlib.md5(cand["url"].encode("utf-8")).hexdigest()[:12]
+    aid = hashlib.md5(f"{m}:{cand['url']}".encode("utf-8")).hexdigest()[:12]
     lead = paragraphs[0][:210].rstrip() + ("..." if len(paragraphs[0]) > 210 else "")
 
     return {
@@ -327,35 +330,67 @@ def _fetch_and_analyze_candidate(cand: dict):
     }
 
 
-def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None) -> list:
+def _build_curated_cet_culture_articles(exclude_urls: set, count: int = 4) -> list:
+    """Analyze & select curated Chinese Traditional Culture CET-4/6 English articles."""
+    fresh = [a for a in CET_CHINA_CULTURE_ARTICLES if a["url"] not in exclude_urls]
+    pool = fresh if len(fresh) >= count else list(CET_CHINA_CULTURE_ARTICLES)
+    random.shuffle(pool)
+    out = []
+    for item in pool[:count]:
+        analysis = analyze_article(item["title"], item["paragraphs"], item["hint"], mode="cet")
+        aid = hashlib.md5(f"cet:{item['url']}".encode("utf-8")).hexdigest()[:12]
+        lead = item["paragraphs"][0][:210].rstrip() + "..."
+        out.append({
+            "id": aid,
+            "title": item["title"],
+            "url": item["url"],
+            "source": item["source"],
+            "domain": "yasireading.com",
+            "published": item["published"],
+            "excerpt_summary": lead,
+            "is_excerpt": False,
+            **analysis,
+        })
+    return out
+
+
+def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None, mode: str = "ielts_a") -> list:
     """
-    Fetch live articles from all RSS feeds in parallel, extract & analyze candidates,
-    and select `target_count` high-IELTS-value, topic-diverse articles.
+    Fetch live articles from mode-specific RSS feeds in parallel, extract & analyze candidates,
+    and select `target_count` high-value, topic-diverse articles for the requested exam mode.
     """
+    m = normalize_mode(mode)
     exclude_urls = set(exclude_urls or [])
+    feeds_for_mode = MODE_FEEDS.get(m, RSS_FEEDS)
 
-    # On Linux cloud servers (HF Spaces / Render), direct datacenter network handles 6 workers cleanly (~8s refresh!)
-    # On Windows desktop behind local proxy, keep 2 workers to prevent proxy WinError 10053 resets
-    pool_workers = 6 if os.name != "nt" else 2
+    # On Linux cloud servers (Render), keep workers modest (4) so 512MB free tier stays fast & calm!
+    pool_workers = 4 if os.name != "nt" else 2
 
-    # 1. Fetch 8 diverse RSS feeds
+    # For CET-4/6, guarantee 4 high-quality Chinese Traditional Culture essays blended with live China/global feeds!
+    preseeded = _build_curated_cet_culture_articles(exclude_urls, count=4) if m == "cet" else []
+    live_target = max(4, target_count - len(preseeded))
+
+    # 1. Fetch diverse RSS feeds for this exam mode
     t_start = time.time()
     all_candidates = []
-    # Always sample 8 diverse feeds across Guardian, BBC, ScienceDaily, Smithsonian, Aeon, Phys.org
-    selected_feeds = list(RSS_FEEDS[:6]) + random.sample(RSS_FEEDS[6:], min(2, len(RSS_FEEDS) - 6))
+    if len(feeds_for_mode) > 7:
+        selected_feeds = list(feeds_for_mode[:5]) + random.sample(feeds_for_mode[5:], min(2, len(feeds_for_mode) - 5))
+    else:
+        selected_feeds = list(feeds_for_mode)
+
     ex_feeds = concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers)
     try:
         futs = [ex_feeds.submit(_parse_single_feed, feed) for feed in selected_feeds]
-        for fut in concurrent.futures.as_completed(futs, timeout=55.0):
+        for fut in concurrent.futures.as_completed(futs, timeout=50.0):
             try:
                 all_candidates.extend(fut.result())
             except Exception as e:
-                print(f"[fetcher] feed err: {e}")
+                print(f"[fetcher:{m}] feed err: {e}")
     except concurrent.futures.TimeoutError:
-        print(f"[fetcher] Stage 1 timeout at {time.time()-t_start:.1f}s with {len(all_candidates)} candidates")
+        print(f"[fetcher:{m}] Stage 1 timeout at {time.time()-t_start:.1f}s with {len(all_candidates)} candidates")
     finally:
         ex_feeds.shutdown(wait=False, cancel_futures=True)
-    print(f"[fetcher] Stage 1 done in {time.time()-t_start:.1f}s: {len(all_candidates)} raw candidates")
+    print(f"[fetcher:{m}] Stage 1 done in {time.time()-t_start:.1f}s: {len(all_candidates)} raw candidates")
 
     # Deduplicate by URL & exclude already seen
     seen_urls = set()
@@ -387,46 +422,43 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None) -> 
             if i < len(by_source[src]):
                 interleaved.append(by_source[src][i])
 
-    # If fresh pool is small (after many manual refreshes in one day), append shuffled backup pool
-    if len(interleaved) < target_count * 2:
+    if len(interleaved) < live_target * 2:
         random.shuffle(backup_pool)
         interleaved.extend(backup_pool)
 
     # 2. Fetch & analyze candidates
     t_s2 = time.time()
-    batch = interleaved[:18]
+    batch = interleaved[:16]
     analyzed = []
     ex_art = concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers)
     try:
-        futs = [ex_art.submit(_fetch_and_analyze_candidate, c) for c in batch]
-        for fut in concurrent.futures.as_completed(futs, timeout=75.0):
+        futs = [ex_art.submit(_fetch_and_analyze_candidate, c, m) for c in batch]
+        for fut in concurrent.futures.as_completed(futs, timeout=70.0):
             try:
                 res = fut.result()
                 if res:
                     analyzed.append(res)
-                    # Stop early once we have 12 strong candidates so refresh finishes promptly
-                    if len(analyzed) >= max(target_count + 2, 12):
+                    if len(analyzed) >= max(live_target + 2, 8):
                         break
             except Exception as e:
-                print(f"[fetcher] cand err: {e}")
+                print(f"[fetcher:{m}] cand err: {e}")
     except concurrent.futures.TimeoutError:
-        print(f"[fetcher] Stage 2 timeout at {time.time()-t_s2:.1f}s with {len(analyzed)} analyzed")
+        print(f"[fetcher:{m}] Stage 2 timeout at {time.time()-t_s2:.1f}s with {len(analyzed)} analyzed")
     finally:
         ex_art.shutdown(wait=False, cancel_futures=True)
-    print(f"[fetcher] Stage 2 done in {time.time()-t_s2:.1f}s: {len(analyzed)} analyzed articles")
+    print(f"[fetcher:{m}] Stage 2 done in {time.time()-t_s2:.1f}s: {len(analyzed)} analyzed articles")
 
-    # If still fewer than target_count, try next batch
-    if len(analyzed) < target_count and len(interleaved) > 18:
-        batch2 = interleaved[18:30]
+    if len(analyzed) < live_target and len(interleaved) > 16:
+        batch2 = interleaved[16:28]
         ex_art2 = concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers)
         try:
-            futs = [ex_art2.submit(_fetch_and_analyze_candidate, c) for c in batch2]
+            futs = [ex_art2.submit(_fetch_and_analyze_candidate, c, m) for c in batch2]
             for fut in concurrent.futures.as_completed(futs, timeout=45.0):
                 try:
                     res = fut.result()
                     if res:
                         analyzed.append(res)
-                        if len(analyzed) >= target_count + 2:
+                        if len(analyzed) >= live_target + 2:
                             break
                 except Exception:
                     pass
@@ -435,9 +467,25 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None) -> 
         finally:
             ex_art2.shutdown(wait=False, cancel_futures=True)
 
-    # 3. Curate `target_count` articles maximizing IELTS topic diversity, source diversity & vocab richness
-    # Score each candidate by IELTS value (ideal length 550-1150 words + high IELTS vocab count + complex sentences)
-    def ielts_quality(a):
+    # 3. Mode-tailored quality scoring
+    def article_quality(a):
+        mode_core_hits = sum(1 for v in a["vocab"] if v.get("is_mode_core"))
+        if m == "kaoyan":
+            # Kaoyan favors long complex sentences + 熟词僻义 hits + argumentative density
+            return (
+                mode_core_hits * 3.2
+                + len(a["complex_sentences"]) * 6.0
+                + a["avg_sentence_len"] * 1.4
+                + a["ielts_unique_vocab"] * 1.1
+            )
+        if m == "cet":
+            cn_bonus = 28 if a["topic"]["id"] == "cn_culture" else 0
+            len_bonus = 18 if 400 <= a["word_count"] <= 800 else 6
+            return cn_bonus + mode_core_hits * 3.0 + a["ielts_unique_vocab"] * 1.2 + len_bonus
+        if m == "ielts_g":
+            len_bonus = 18 if 420 <= a["word_count"] <= 950 else 8
+            return mode_core_hits * 3.5 + a["ielts_unique_vocab"] * 1.4 + len(a["complex_sentences"]) * 3 + len_bonus
+        # Default ielts_a
         len_bonus = 20 if 500 <= a["word_count"] <= 1150 else 8
         return (
             a["ielts_unique_vocab"] * 1.6
@@ -446,24 +494,26 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None) -> 
             + len_bonus
         )
 
-    analyzed.sort(key=ielts_quality, reverse=True)
+    analyzed.sort(key=article_quality, reverse=True)
 
-    selected = []
+    selected = list(preseeded)
     used_topics = {}
     used_sources = {}
+    for a in selected:
+        tid = a["topic"]["id"]
+        used_topics[tid] = used_topics.get(tid, 0) + 1
 
-    # Pass 1: pick highest-quality article from distinct topics first (max 1 per topic, max 2 per source)
+    # Pass 1: pick highest-quality live articles from distinct topics
     for a in analyzed:
         if len(selected) >= target_count:
             break
         tid = a["topic"]["id"]
         src = a["source"].split("·")[0].strip()
-        if used_topics.get(tid, 0) == 0 and used_sources.get(src, 0) < 3:
+        if (used_topics.get(tid, 0) == 0 or (m == "cet" and tid == "cn_culture" and used_topics.get(tid, 0) < 6)) and used_sources.get(src, 0) < 3:
             selected.append(a)
-            used_topics[tid] = 1
+            used_topics[tid] = used_topics.get(tid, 0) + 1
             used_sources[src] = used_sources.get(src, 0) + 1
 
-    # Pass 2: fill remaining slots up to target_count (max 2 per topic)
     selected_ids = {a["id"] for a in selected}
     for a in analyzed:
         if len(selected) >= target_count:
@@ -471,12 +521,11 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None) -> 
         if a["id"] in selected_ids:
             continue
         tid = a["topic"]["id"]
-        if used_topics.get(tid, 0) < 2:
+        if used_topics.get(tid, 0) < 2 or (m == "cet" and tid == "cn_culture" and used_topics.get(tid, 0) < 6):
             selected.append(a)
             selected_ids.add(a["id"])
             used_topics[tid] = used_topics.get(tid, 0) + 1
 
-    # Pass 3: fill any remaining slots regardless of topic
     for a in analyzed:
         if len(selected) >= target_count:
             break
@@ -484,6 +533,21 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None) -> 
             continue
         selected.append(a)
         selected_ids.add(a["id"])
+
+    # For CET mode, interleave Chinese Traditional Culture & international articles nicely (put 2 culture articles at top!)
+    if m == "cet":
+        cn_list = [a for a in selected if a["topic"]["id"] == "cn_culture"]
+        other_list = [a for a in selected if a["topic"]["id"] != "cn_culture"]
+        ordered = []
+        ci, oi = 0, 0
+        while len(ordered) < len(selected):
+            if ci < len(cn_list):
+                ordered.append(cn_list[ci]); ci += 1
+            if ci < len(cn_list) and len(ordered) == 1:
+                ordered.append(cn_list[ci]); ci += 1
+            if oi < len(other_list):
+                ordered.append(other_list[oi]); oi += 1
+        selected = ordered
 
     return selected[:target_count]
 

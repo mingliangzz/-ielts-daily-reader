@@ -58,6 +58,9 @@ def render_sitemap_xml() -> str:
     urls = [
         ("/", "daily", "1.0"),
         ("/synonyms", "weekly", "0.95"),
+        ("/ielts-g", "weekly", "0.90"),
+        ("/cet", "weekly", "0.95"),
+        ("/kaoyan", "weekly", "0.95"),
         ("/guides", "weekly", "0.90"),
         ("/about", "monthly", "0.70"),
         ("/privacy", "monthly", "0.60"),
@@ -263,7 +266,7 @@ a:hover { text-decoration: underline; }
   border-radius: 14px;
   padding: 16px 18px;
 }
-.sp-pill-box strong {
+.sp-pill-box > strong {
   display: block;
   color: var(--text);
   font-size: 15px;
@@ -482,9 +485,11 @@ def _render_shell(
     canonical = f"{SITE_DOMAIN}{canonical_path}"
     nav_items = [
         ("/", "每日精读", "home"),
-        ("/synonyms", "702组同义词典", "synonyms"),
+        ("/synonyms", "雅思A词典", "synonyms"),
+        ("/ielts-g", "雅思G词库", "ielts_g"),
+        ("/cet", "四六级传统文化", "cet"),
+        ("/kaoyan", "考研熟词僻义", "kaoyan"),
         ("/guides", "提分攻略", "guides"),
-        ("/about", "关于本站", "about"),
     ]
     nav_html = "".join(
         f'<a href="{href}" class="{"active" if key == active_nav else ""}">{label}</a>'
@@ -524,11 +529,14 @@ def _render_shell(
       <div>© {year} YasiReading (yasireading.com) · 雅思每日精选外刊精读与真题同义词库</div>
       <div class="sp-footer-links">
         <a href="/">每日 10 篇精读</a>
-        <a href="/synonyms">702组同义词典</a>
-        <a href="/guides">雅思阅读攻略</a>
+        <a href="/synonyms">雅思A同义词典</a>
+        <a href="/ielts-g">雅思G职场词库</a>
+        <a href="/cet">四六级传统文化</a>
+        <a href="/kaoyan">考研熟词僻义</a>
+        <a href="/guides">提分攻略</a>
         <a href="/about">关于本站</a>
         <a href="/privacy">隐私政策</a>
-        <a href="/disclaimer">版权与外刊来源</a>
+        <a href="/disclaimer">版权来源</a>
         <a href="/contact">联系我们</a>
       </div>
     </footer>
@@ -925,3 +933,248 @@ def render_contact_page() -> str:
         active_nav="about",
         body_html=body,
     )
+
+
+def _render_exam_catalog_page(
+    clusters_list: list,
+    title: str,
+    description: str,
+    canonical_path: str,
+    active_nav: str,
+    hero_class: str,
+    kicker: str,
+    h1: str,
+    lead: str,
+    search_placeholder: str,
+    strategy_html: str,
+) -> str:
+    parts_seen = OrderedDict()
+    grouped = OrderedDict()
+    for c in clusters_list:
+        part = c.get("part") or "核心词库"
+        sec = c.get("section") or "高频表达"
+        parts_seen[part] = parts_seen.get(part, 0) + 1
+        grouped.setdefault((part, sec), []).append(c)
+
+    part_btns = [f'<button class="syn-part-btn active" data-part="ALL">全部 ({len(clusters_list)}组)</button>']
+    for p, cnt in parts_seen.items():
+        part_btns.append(
+            f'<button class="syn-part-btn" data-part="{html.escape(p, quote=True)}">{html.escape(p)} ({cnt})</button>'
+        )
+
+    sections_html = []
+    for (part, sec), items in grouped.items():
+        cards = []
+        for c in items:
+            hw = c.get("headword", "")
+            cn = c.get("cn", "")
+            syns = c.get("synonyms", "")
+            tag = c.get("tag", "")
+            note = c.get("note", "")
+            freq = int(c.get("freq", 2))
+            is_hot = freq >= 3
+            search_blob = f"{hw} {cn} {syns} {note} {part} {sec} {tag}".lower()
+            cards.append(
+                f'<article class="syn-item" data-part="{html.escape(part, quote=True)}" data-q="{html.escape(search_blob, quote=True)}">'
+                f'  <div class="syn-top">'
+                f'    <span class="syn-hw" data-speak="{html.escape(hw, quote=True)}" title="点击播放真人英音">🔊 {html.escape(hw)}</span>'
+                f'    <span class="syn-tag {"hot" if is_hot else ""}">{html.escape(tag or "核心高频")}</span>'
+                f'  </div>'
+                f'  <div class="syn-cn">{html.escape(cn)}</div>'
+                f'  <div class="syn-list">{html.escape(syns)}</div>'
+                + (f'  <div class="syn-note">考点提示：{html.escape(note)}</div>' if note else "")
+                + "</article>"
+            )
+        sections_html.append(
+            f'<section class="syn-section" data-part="{html.escape(part, quote=True)}">'
+            f'  <div class="syn-sec-head">'
+            f'    <h2>{html.escape(sec)}</h2>'
+            f'    <span class="syn-sec-part">{html.escape(part)} · {len(items)} 组</span>'
+            f'  </div>'
+            f'  <div class="syn-grid">{"".join(cards)}</div>'
+            f'</section>'
+        )
+
+    body = f"""
+    <section class="sp-hero {hero_class}">
+      <span class="sp-hero-kicker">{html.escape(kicker)}</span>
+      <h1>{html.escape(h1)}</h1>
+      <p>{lead}</p>
+    </section>
+
+    {strategy_html}
+
+    <div class="syn-controls">
+      <div class="syn-search-row">
+        <input id="synSearch" class="syn-search" type="search" placeholder="{html.escape(search_placeholder, quote=True)}" />
+        <span class="syn-count" id="synCount">当前显示 {len(clusters_list)} 组核心表达</span>
+      </div>
+      <div class="syn-parts" id="synParts">
+        {"".join(part_btns)}
+      </div>
+    </div>
+
+    <div id="synCatalog">
+      {"".join(sections_html)}
+    </div>
+    """
+
+    script = """
+    <script>
+    (function(){
+      const input = document.getElementById('synSearch');
+      const countEl = document.getElementById('synCount');
+      const btns = Array.from(document.querySelectorAll('.syn-part-btn'));
+      const sections = Array.from(document.querySelectorAll('.syn-section'));
+      let curPart = 'ALL';
+
+      function applyFilter() {
+        const q = (input.value || '').trim().toLowerCase();
+        let shown = 0;
+        sections.forEach(sec => {
+          const partOk = (curPart === 'ALL' || sec.dataset.part === curPart);
+          if (!partOk) { sec.style.display = 'none'; return; }
+          let secVisible = 0;
+          sec.querySelectorAll('.syn-item').forEach(el => {
+            const match = !q || el.dataset.q.includes(q);
+            el.style.display = match ? '' : 'none';
+            if (match) { secVisible++; shown++; }
+          });
+          sec.style.display = secVisible > 0 ? '' : 'none';
+        });
+        countEl.textContent = '当前显示 ' + shown + ' 组核心表达';
+      }
+      input.addEventListener('input', applyFilter);
+      btns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          curPart = btn.dataset.part;
+          btns.forEach(b => b.classList.toggle('active', b === btn));
+          applyFilter();
+        });
+      });
+
+      const synAudio = new Audio();
+      document.getElementById('synCatalog').addEventListener('click', (e) => {
+        const hw = e.target.closest('[data-speak]');
+        if (!hw) return;
+        const raw = hw.dataset.speak.replace(/\\(.*?\\)/g, '').split('/')[0].trim();
+        if (!raw) return;
+        const fallbackTTS = () => {
+          if (!('speechSynthesis' in window)) return;
+          const u = new SpeechSynthesisUtterance(raw);
+          u.lang = 'en-GB';
+          u.rate = 0.94;
+          window.speechSynthesis.speak(u);
+        };
+        synAudio.pause();
+        synAudio.currentTime = 0;
+        synAudio.onerror = fallbackTTS;
+        synAudio.src = '/api/tts?word=' + encodeURIComponent(raw) + '&accent=uk';
+        const p = synAudio.play();
+        if (p && p.catch) p.catch(fallbackTTS);
+      });
+    })();
+    </script>
+    """
+    return _render_shell(
+        title=title,
+        description=description,
+        canonical_path=canonical_path,
+        active_nav=active_nav,
+        body_html=body,
+        extra_script=script,
+    )
+
+
+def render_ielts_g_page(g_clusters: list) -> str:
+    strategy = """
+    <article class="sp-card">
+      <h2>雅思 G 类（培训类）阅读 7.0–8.0+ 备考核心要点</h2>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>容错率远严于 A 类</strong>
+          <p style="margin:0;">G 类阅读拿 7.0 分需答对 <strong>34/40 题</strong>，拿 8.0 分需答对 <strong>37–38/40 题</strong>。前两篇（Section 1 &amp; 2）务必追求接近满分，给 Section 3 留出 25 分钟。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>三大真实场景精准击破</strong>
+          <p style="margin:0;">Section 1 考海外租房/旅游/社区指南；Section 2 考员工手册/入职培训/报销安全规定；Section 3 考科普人文长文。前往 <a href="/?mode=ielts_g">首页「雅思 G类」模式</a> 每日直练！</p>
+        </div>
+      </div>
+    </article>
+    """
+    return _render_exam_catalog_page(
+        clusters_list=g_clusters,
+        title="雅思 G 类（培训类）职场生活高频词库与攻略 — YasiReading",
+        description="专为移民与海外工作雅思考生打造的 G 类阅读职场、租房、消费、旅游高频词库与同义替换，支持点击真人英音发音与在线检索。",
+        canonical_path="/ielts-g",
+        active_nav="ielts_g",
+        hero_class="emerald",
+        kicker="IELTS GENERAL TRAINING · 移民与职场 G 类专区",
+        h1="雅思 G 类职场与海外生活核心词库",
+        lead="覆盖雅思 G 类阅读 Section 1–2 最高频的入职培训、薪酬福利、租房合同、退换货条款、旅游行程与公共规范词汇，点击任意词条即听真人英音。配合首页「雅思 G类」每日外刊精读效果更佳！",
+        search_placeholder="搜索 G 类职场/生活词，如：entitlement / 报销 / tenancy / 免费…",
+        strategy_html=strategy,
+    )
+
+
+def render_cet_page(cet_clusters: list) -> str:
+    strategy = """
+    <article class="sp-card">
+      <h2>大学四六级（CET-4/6）阅读与中国传统文化命题趋势</h2>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>中国传统文化高频霸榜</strong>
+          <p style="margin:0;">近年四六级阅读与翻译密集考察<strong>二十四节气、非物质文化遗产、茶文化、景德镇瓷器、古典园林、敦煌壁画、书法刺绣、中医药</strong>。切换 <a href="/?mode=cet">首页「四六级」模式</a> 每天直读传统文化英文精读！</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>四六级提速黄金节奏</strong>
+          <p style="margin:0;">长篇信息匹配用 12 分钟抓同义改写定位；两篇仔细阅读各 9 分钟先题后文；平时坚持 130–160 WPM 精读外刊，考场轻松 550+。</p>
+        </div>
+      </div>
+    </article>
+    """
+    return _render_exam_catalog_page(
+        clusters_list=cet_clusters,
+        title="大学四六级核心高频词库与中国传统文化必考表达 — YasiReading",
+        description="汇总大学英语四六级（CET-4/CET-6）超高频中国传统文化英语表达（非遗、节气、茶道、瓷器、中医、园林）与四六级真题核心词，支持真人发音与实时检索。",
+        canonical_path="/cet",
+        active_nav="cet",
+        hero_class="",
+        kicker="CET-4 & CET-6 · 大学四六级传统文化与核心词库",
+        h1="四六级核心高频词 & 中国传统文化必考英语",
+        lead="紧扣最新大学英语四六级阅读与翻译命题方向，特别整理「中国传统文化与非遗」高分英语表达 + 四级必考/六级高频学术核心词，支持一键中英搜索与真人英音朗读。",
+        search_placeholder="搜索传统文化或四六级词，如：porcelain / 节气 / 非遗 / alleviate…",
+        strategy_html=strategy,
+    )
+
+
+def render_kaoyan_page(kaoyan_clusters: list) -> str:
+    strategy = """
+    <article class="sp-card">
+      <h2>考研英语一 / 英语二阅读 75+ 破局核心：熟词僻义 + 长难句 + 态度词</h2>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>熟词僻义是命题组头号陷阱</strong>
+          <p style="margin:0;">考研阅读最爱用认识的词考不认识的意思：如 <code>address</code>（解决）、<code>novel</code>（新颖的）、<code>harbor</code>（心怀）、<code>weather</code>（渡过危机）、<code>compromise</code>（危及）。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>深度外刊 + 长难句主干拆解</strong>
+          <p style="margin:0;">前往 <a href="/?mode=kaoyan">首页「考研英语」模式</a>，系统已按高句长密度自动筛选商业经济与深度社评外刊，并高亮全部考研熟词僻义与 Top 5 长难句！</p>
+        </div>
+      </div>
+    </article>
+    """
+    return _render_exam_catalog_page(
+        clusters_list=kaoyan_clusters,
+        title="考研英语必考熟词僻义、作者态度词与核心词库 — YasiReading",
+        description="精选考研英语一与英语二阅读真题高频熟词僻义（address/novel/harbor/weather/compromise等）、作者态度词与经济社科核心词，支持在线检索与真人发音。",
+        canonical_path="/kaoyan",
+        active_nav="kaoyan",
+        hero_class="violet",
+        kicker="KAOYAN ENGLISH · 考研英语一 / 英语二阅读专区",
+        h1="考研英语必考熟词僻义 & 态度核心词库",
+        lead="告别「每个单词都眼熟，连起来完全看不懂」的考研阅读噩梦！本库系统整理考研真题最高频熟词僻义、作者态度必背词及社科经济高频学术词，点一下词头即可听真人英音。",
+        search_placeholder="搜索考研熟词僻义或态度词，如：address / 解决 / skeptical / 危及…",
+        strategy_html=strategy,
+    )
+

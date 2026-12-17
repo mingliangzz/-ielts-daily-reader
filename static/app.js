@@ -4,6 +4,21 @@ const LS_READ = "ielts_daily_read_v2";
 const LS_VOCAB = "ielts_daily_vocab_v2";
 const LS_THEME = "ielts_daily_theme_v3";
 const LS_AUTOSPEAK = "ielts_daily_autospeak_v1";
+const LS_MODE = "ielts_daily_mode_v1";
+const LS_BATCHES = "ielts_daily_user_batches_v1";
+
+function _getUserBatch(mode) {
+  const map = loadLocal(LS_BATCHES, {});
+  const rec = map[mode];
+  const today = getBeijingParts().dateStr;
+  if (rec && rec.date === today && rec.batch >= 1) return rec.batch;
+  return 1;
+}
+function _setUserBatch(mode, batchNum, dateStr) {
+  const map = loadLocal(LS_BATCHES, {});
+  map[mode] = { date: dateStr || getBeijingParts().dateStr, batch: Number(batchNum) || 1 };
+  saveLocal(LS_BATCHES, map);
+}
 
 // ===== INSTANT ENGLISH PRONUNCIATION ENGINE (Same-Origin Human MP3 + Web Speech Fallback) =====
 let _preferredVoice = null;
@@ -102,6 +117,11 @@ const SPEAKER_SVG = `<svg class="icon" style="width:13px;height:13px;" viewBox="
 
 // Bright, vivid, luminous Apple editorial gradients — vibrant & fresh, ZERO red!
 const TOPIC_THEMES = {
+  cn_culture: {
+    accent: "#0F766E",
+    soft: "rgba(15, 118, 110, 0.12)",
+    grad: "linear-gradient(135deg, #047857 0%, #0D9488 48%, #0284C7 100%)",
+  },
   ecology: {
     accent: "#0D9488",
     soft: "rgba(13, 148, 136, 0.11)",
@@ -181,6 +201,10 @@ function saveLocal(key, val) {
 }
 
 const state = {
+  activeMode: "ielts_a",         // ielts_a | ielts_g | cet | kaoyan
+  modeInfo: null,
+  modePayloads: {},              // mode -> last /api/daily payload (0ms instant switch!)
+  modeLexicons: {},              // mode -> clusters map
   beijingDate: "",
   refreshedAt: "",
   batchNum: 1,
@@ -258,23 +282,77 @@ function startBeijingClock() {
   setInterval(tick, 1000);
 }
 
-// ===== DATA LOADING =====
-async function loadLexicon() {
+// ===== DATA LOADING (MULTI-EXAM MODE WITH 0ms CLIENT CACHE) =====
+function _detectInitialMode() {
   try {
-    const res = await fetch("/api/lexicon");
+    const params = new URLSearchParams(window.location.search);
+    const qm = (params.get("mode") || "").trim().toLowerCase();
+    if (["ielts_a", "ielts_g", "cet", "kaoyan"].includes(qm)) return qm;
+  } catch {}
+  const saved = localStorage.getItem(LS_MODE);
+  return ["ielts_a", "ielts_g", "cet", "kaoyan"].includes(saved) ? saved : "ielts_a";
+}
+
+function updateModeSwitcherUI() {
+  document.querySelectorAll("#examModeSwitcher .mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === state.activeMode);
+  });
+  const info = state.modeInfo;
+  if (info) {
+    const tEl = $("tabVocabTitle");
+    if (tEl) tEl.textContent = info.vocab_tab_label || "同义词";
+    const hEl = $("sidebarHeading");
+    if (hEl) hEl.textContent = `${info.name} · 今日 10 篇`;
+    const lEl = $("modeLexLink");
+    if (lEl && info.guide_url) {
+      lEl.href = info.guide_url;
+      lEl.textContent = info.short + "词库";
+    }
+  }
+}
+
+async function switchExamMode(mode) {
+  if (!["ielts_a", "ielts_g", "cet", "kaoyan"].includes(mode)) return;
+  if (mode === state.activeMode && state.articles.length > 0) return;
+  state.activeMode = mode;
+  try { localStorage.setItem(LS_MODE, mode); } catch {}
+  updateModeSwitcherUI();
+
+  // Instant 0ms switch if already visited in this session!
+  if (state.modePayloads[mode] && state.modeLexicons[mode]) {
+    state.lexicon = state.modeLexicons[mode];
+    applyDailyPayload(state.modePayloads[mode]);
+    return;
+  }
+
+  $("articleList").innerHTML = `<div class="loading-state"><div class="spinner"></div><div>正在切换至所选考试频道…</div></div>`;
+  await Promise.all([loadLexicon(mode), loadDailyArticles(mode)]);
+}
+
+async function loadLexicon(mode = state.activeMode) {
+  try {
+    const res = await fetch(`/api/lexicon?mode=${encodeURIComponent(mode)}`);
     const data = await res.json();
-    state.lexicon = data.clusters || {};
+    const clusters = data.clusters || {};
+    state.modeLexicons[mode] = clusters;
+    if (mode === state.activeMode) {
+      state.lexicon = clusters;
+    }
   } catch (e) {
     console.error("Lexicon load failed:", e);
   }
 }
 
-async function loadDailyArticles() {
+async function loadDailyArticles(mode = state.activeMode) {
   try {
-    const res = await fetch("/api/daily");
+    const userBatch = _getUserBatch(mode);
+    const res = await fetch(`/api/daily?mode=${encodeURIComponent(mode)}&batch=${userBatch}`);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
-    applyDailyPayload(data);
+    state.modePayloads[mode] = data;
+    if (mode === state.activeMode) {
+      applyDailyPayload(data);
+    }
   } catch (e) {
     $("articleList").innerHTML = `<div class="loading-state">加载失败：${escapeHtml(e.message)}<br><br><button class="btn btn-primary" onclick="loadDailyArticles()">重试</button></div>`;
   }
@@ -283,15 +361,35 @@ async function loadDailyArticles() {
 async function triggerManualRefresh() {
   const btn = $("manualRefreshBtn");
   const lbl = $("refreshLabel");
+  const mode = state.activeMode;
+  const modeName = (state.modeInfo && state.modeInfo.name) || "当前频道";
   btn.disabled = true;
-  lbl.textContent = "抓取中…";
-  showToast("正在实时联网抓取 10 篇全新雅思高频外刊…");
+  lbl.textContent = "切换中…";
+  showToast(`正在为「${modeName}」准备下一批精选文章（仅影响您本人页面）…`);
   try {
-    const res = await fetch("/api/refresh", { method: "POST" });
+    const res = await fetch("/api/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, current_batch: state.batchNum || 1 }),
+    });
     const data = await res.json();
     if (data.error) throw new Error(data.error);
-    applyDailyPayload(data);
-    showToast(`已更新第 ${data.batch_num} 批 10 篇全新外刊`);
+    _setUserBatch(mode, data.batch_num || 1, data.beijing_date);
+    state.modePayloads[mode] = data;
+    if (mode === state.activeMode) {
+      applyDailyPayload(data);
+    }
+    const note = data.refresh_note || "";
+    if (note.startsWith("cooldown:")) {
+      const waitSec = note.split(":")[1] || "60";
+      showToast(`已切换至第 ${data.batch_num} 批 · 新批次抓取冷却中（约 ${waitSec} 秒后可抓全新一批）`);
+    } else if (note === "cycled_pool") {
+      showToast(`「${modeName}」今日共 ${data.total_batches || 3} 批（30篇），已为您轮换至第 ${data.batch_num} 批`);
+    } else if (note === "cached_next") {
+      showToast(`秒切成功！已为您切换至「${modeName}」第 ${data.batch_num} 批（不影响其他用户）`);
+    } else {
+      showToast(`已为「${modeName}」抓好第 ${data.batch_num} 批全新 10 篇文章（仅更新您当前视图）`);
+    }
   } catch (e) {
     showToast("刷新失败：" + e.message);
   } finally {
@@ -301,11 +399,13 @@ async function triggerManualRefresh() {
 }
 
 function applyDailyPayload(data) {
+  state.modeInfo = data.mode_info || state.modeInfo;
   state.beijingDate = data.beijing_date;
   state.refreshedAt = data.refreshed_at;
   state.batchNum = data.batch_num || 1;
   state.articles = data.articles || [];
 
+  updateModeSwitcherUI();
   $("bjDateLabel").textContent = state.beijingDate;
   $("batchLabel").textContent = `第 ${state.batchNum} 批`;
   state.activeTopicFilter = "all";
@@ -598,7 +698,7 @@ function renderReaderView() {
       <div class="article-submeta">
         <span class="hero-chip"><strong>${art.word_count}</strong> 词</span>
         <span class="hero-chip"><strong>${escapeHtml(art.band)}</strong></span>
-        <span class="hero-chip"><strong>${art.ielts_unique_vocab}</strong> 组雅思替换词</span>
+        <span class="hero-chip"><strong>${art.ielts_unique_vocab}</strong> 组${escapeHtml((state.modeInfo && state.modeInfo.vocab_tab_label) || "核心词")}</span>
         <span class="hero-chip">均句长 <strong>${art.avg_sentence_len}</strong> 词</span>
         <span class="hero-chip">建议限时 <strong>${art.target_minutes}</strong> 分钟</span>
       </div>
@@ -657,7 +757,10 @@ function renderReaderView() {
     <footer class="site-mini-footer">
       <span>YasiReading (yasireading.com) · 每日雅思精读训练营</span>
       <nav class="site-mini-links" aria-label="页脚导航">
-        <a href="/synonyms">702组同义词典</a>
+        <a href="/synonyms">雅思A词典</a>
+        <a href="/ielts-g">雅思G词库</a>
+        <a href="/cet">四六级传统文化</a>
+        <a href="/kaoyan">考研熟词僻义</a>
         <a href="/guides">提分攻略</a>
         <a href="/about">关于本站</a>
         <a href="/privacy">隐私政策</a>
@@ -828,7 +931,7 @@ async function openWordPopup(word, cid, cx, cy) {
   updatePopupSaveBtn();
 
   try {
-    const res = await fetch(`/api/lookup?word=${encodeURIComponent(wClean)}`);
+    const res = await fetch(`/api/lookup?word=${encodeURIComponent(wClean)}&mode=${encodeURIComponent(state.activeMode)}`);
     const info = await res.json();
     if ($("wpWord").textContent !== wClean) return;
     if (info.phonetic) $("wpPhon").textContent = info.phonetic;
@@ -911,9 +1014,10 @@ function renderInspector() {
   }
 
   if (state.activeTab === "vocab") {
+    const hdrLabel = (state.modeInfo && state.modeInfo.vocab_header) || "雅思同义替换";
     box.innerHTML = `
       <div class="panel-subbar">
-        <span>本篇提取 <strong style="color:var(--topic-accent);">${art.vocab.length}</strong> 组雅思同义替换</span>
+        <span>本篇提取 <strong style="color:var(--topic-accent);">${art.vocab.length}</strong> 组${escapeHtml(hdrLabel)}</span>
         <button class="btn btn-xs ${state.quizBlur ? "btn-active" : ""}" id="toggleQuizBlurBtn">
           ${state.quizBlur ? "关闭遮挡" : "遮挡自测"}
         </button>
@@ -922,6 +1026,7 @@ function renderInspector() {
         ${art.vocab
           .map((v) => {
             const saved = !!state.savedVocab[v.surface.toLowerCase()] || !!state.savedVocab[v.headword.toLowerCase()];
+            const badgeText = v.is_mode_core && v.tag ? v.tag : (v.freq >= 3 ? "必考" : "高频");
             return `
               <div class="card">
                 <div class="v-top">
@@ -929,7 +1034,7 @@ function renderInspector() {
                     <span class="v-word" style="cursor:pointer;" data-speak-word="${escapeHtml(v.surface)}" title="点击发音">${escapeHtml(v.surface)}</span>
                     <button class="speak-mini-btn" data-speak-word="${escapeHtml(v.surface)}" title="点击朗读发音">${SPEAKER_SVG}</button>
                     ${v.surface.toLowerCase() !== v.headword.toLowerCase() ? `<span class="v-head-hint">${escapeHtml(v.headword)}</span>` : ""}
-                    <span class="freq-badge ${v.freq >= 3 ? "freq-3" : "freq-2"}">${v.freq >= 3 ? "必考" : "高频"}</span>
+                    <span class="freq-badge ${v.freq >= 3 ? "freq-3" : "freq-2"}">${escapeHtml(badgeText)}</span>
                   </div>
                   <button class="btn btn-xs ${saved ? "btn-active" : "btn-ghost"}" data-save-vid="${v.id}">
                     ${saved ? "已存" : "收藏"}
@@ -937,7 +1042,7 @@ function renderInspector() {
                 </div>
                 <div class="v-cn">${escapeHtml(v.cn)}</div>
                 <div class="v-syns">
-                  <span class="v-syns-lbl">高频同义替换</span>
+                  <span class="v-syns-lbl">${v.is_mode_core ? "核心替换 / 关联表达" : "高频同义替换"}</span>
                   ${escapeHtml(v.synonyms)}
                 </div>
                 ${v.note ? `<div class="v-note">${escapeHtml(v.note)}</div>` : ""}
@@ -1021,11 +1126,15 @@ function renderInspector() {
       </div>
 
       <div class="card">
-        <div style="font-size:13px; font-weight:700; margin-bottom:8px; color:var(--text);">雅思阅读 WPM 语速参考</div>
+        <div style="font-size:13px; font-weight:700; margin-bottom:8px; color:var(--text);">${escapeHtml((state.modeInfo && state.modeInfo.name) || "雅思阅读")} WPM 语速参考</div>
         <div style="font-size:12px; line-height:1.8; color:var(--text-secondary);">
-          <strong style="color:#0284C7;">160–200 WPM</strong> · 雅思阅读 6.5 分基准<br>
-          <strong style="color:#0D9488;">200–240 WPM</strong> · 雅思阅读 7.5 分黄金线<br>
-          <strong style="color:#D97706;">240+ WPM</strong> · 雅思阅读 8.5+ 意群扫读
+          ${((state.modeInfo && state.modeInfo.wpm_guide) || [
+            ["160–200 WPM", "雅思阅读 6.5 分基准"],
+            ["200–240 WPM", "雅思阅读 7.5 分黄金线"],
+            ["240+ WPM", "雅思阅读 8.5+ 意群扫读"],
+          ])
+            .map((row, idx) => `<strong style="color:${["#0284C7", "#0D9488", "#D97706"][idx] || "#2563EB"};">${escapeHtml(row[0])}</strong> · ${escapeHtml(row[1])}`)
+            .join("<br>")}
         </div>
       </div>
 
@@ -1328,7 +1437,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  document.querySelectorAll("#examModeSwitcher .mode-btn").forEach((b) => {
+    b.addEventListener("click", () => switchExamMode(b.dataset.mode));
+  });
+
+  state.activeMode = _detectInitialMode();
+  updateModeSwitcherUI();
+
   startBeijingClock();
-  await loadLexicon();
-  await loadDailyArticles();
+  await Promise.all([loadLexicon(state.activeMode), loadDailyArticles(state.activeMode)]);
 });
