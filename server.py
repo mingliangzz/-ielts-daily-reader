@@ -55,6 +55,55 @@ TRANS_CACHE_PATH = os.path.join(DATA_DIR, "trans_cache.json")
 
 _LOCK = threading.RLock()
 _REFRESHING = False
+_TTS_CACHE = {}  # (word_lower, accent) -> bytes (LRU capped at 400)
+
+
+def fetch_tts_audio(word: str, accent: str = "uk") -> bytes:
+    """Fetch studio-quality English pronunciation MP3 (British/American) with multi-source fallback."""
+    clean = " ".join((word or "").strip().strip(".,;:!?\"'()[]—–-").split())
+    if not clean or len(clean) > 80:
+        return b""
+    acc = "us" if accent == "us" else "uk"
+    cache_key = (clean.lower(), acc)
+    with _LOCK:
+        cached = _TTS_CACHE.get(cache_key)
+    if cached:
+        return cached
+
+    audio_bytes = b""
+    # 1) Primary: Youdao human pronunciation MP3 (type=1 UK British IELTS, type=2 US American)
+    try:
+        r = requests.get(
+            "https://dict.youdao.com/dictvoice",
+            params={"audio": clean, "type": 2 if acc == "us" else 1},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=6.0,
+        )
+        if r.ok and len(r.content) > 512 and ("audio" in r.headers.get("Content-Type", "").lower() or r.content[:3] == b"ID3" or r.content[:2] == b"\xff\xfb"):
+            audio_bytes = r.content
+    except Exception:
+        pass
+
+    # 2) Fallback: Google Translate TTS MP3
+    if not audio_bytes:
+        try:
+            r2 = requests.get(
+                "https://translate.google.com/translate_tts",
+                params={"ie": "UTF-8", "client": "tw-ob", "tl": "en-US" if acc == "us" else "en-GB", "q": clean},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=6.0,
+            )
+            if r2.ok and len(r2.content) > 512:
+                audio_bytes = r2.content
+        except Exception:
+            pass
+
+    if audio_bytes:
+        with _LOCK:
+            if len(_TTS_CACHE) >= 400:
+                _TTS_CACHE.pop(next(iter(_TTS_CACHE)))
+            _TTS_CACHE[cache_key] = audio_bytes
+    return audio_bytes
 
 
 def _load_json(path: str, default):
@@ -411,6 +460,26 @@ class IELTSHandler(BaseHTTPRequestHandler):
         if path == "/api/lookup":
             w = (qs.get("word") or [""])[0]
             self._send_json(lookup_word(w))
+            return
+
+        if path == "/api/tts":
+            w = (qs.get("word") or [""])[0]
+            acc = (qs.get("accent") or ["uk"])[0]
+            mp3 = fetch_tts_audio(w, acc)
+            if not mp3:
+                self.send_error(404, "Audio not available")
+                return
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(mp3)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "public, max-age=604800")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(mp3)
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                pass
             return
 
         if path == "/api/health":

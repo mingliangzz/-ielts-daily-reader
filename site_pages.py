@@ -17,6 +17,8 @@ CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "qingdaomingliang@gmail.com")
 def get_adsense_client_id() -> str:
     """Return configured Google AdSense client ID (e.g. 'ca-pub-1234567890123456') if set."""
     val = (os.environ.get("ADSENSE_CLIENT_ID") or "").strip()
+    if val.lower().startswith("client="):
+        val = val[7:].strip()
     if val and not val.startswith("ca-"):
         if val.startswith("pub-"):
             val = "ca-" + val
@@ -648,16 +650,25 @@ def render_synonyms_page(lexicon: dict) -> str:
         });
       });
 
+      const synAudio = new Audio();
       document.getElementById('synCatalog').addEventListener('click', (e) => {
         const hw = e.target.closest('[data-speak]');
-        if (!hw || !('speechSynthesis' in window)) return;
+        if (!hw) return;
         const raw = hw.dataset.speak.replace(/\\(.*?\\)/g, '').split('/')[0].trim();
         if (!raw) return;
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(raw);
-        u.lang = 'en-GB';
-        u.rate = 0.94;
-        window.speechSynthesis.speak(u);
+        const fallbackTTS = () => {
+          if (!('speechSynthesis' in window)) return;
+          const u = new SpeechSynthesisUtterance(raw);
+          u.lang = 'en-GB';
+          u.rate = 0.94;
+          window.speechSynthesis.speak(u);
+        };
+        synAudio.pause();
+        synAudio.currentTime = 0;
+        synAudio.onerror = fallbackTTS;
+        synAudio.src = '/api/tts?word=' + encodeURIComponent(raw) + '&accent=uk';
+        const p = synAudio.play();
+        if (p && p.catch) p.catch(fallbackTTS);
       });
     })();
     </script>

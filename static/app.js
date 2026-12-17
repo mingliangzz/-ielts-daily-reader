@@ -5,16 +5,24 @@ const LS_VOCAB = "ielts_daily_vocab_v2";
 const LS_THEME = "ielts_daily_theme_v3";
 const LS_AUTOSPEAK = "ielts_daily_autospeak_v1";
 
-// ===== INSTANT ENGLISH PRONUNCIATION ENGINE (MP3 + Web Speech API) =====
+// ===== INSTANT ENGLISH PRONUNCIATION ENGINE (Same-Origin Human MP3 + Web Speech Fallback) =====
 let _preferredVoice = null;
+let _ttsAudio = null;
+function _getAudioPlayer() {
+  if (!_ttsAudio) {
+    _ttsAudio = new Audio();
+    _ttsAudio.preload = "auto";
+  }
+  return _ttsAudio;
+}
+
 function _pickEnglishVoice() {
   if (!("speechSynthesis" in window)) return null;
   const voices = window.speechSynthesis.getVoices() || [];
   if (!voices.length) return null;
-  // Prefer natural British / American English voices
   return (
-    voices.find((v) => /en-GB/i.test(v.lang) && /Google|Natural|Sonia|Libby|Daniel|Samantha/i.test(v.name)) ||
-    voices.find((v) => /en-US/i.test(v.lang) && /Google|Natural|Aria|Jenny|Samantha/i.test(v.name)) ||
+    voices.find((v) => /en-GB/i.test(v.lang) && /Natural|Sonia|Libby|Daniel|Samantha|Google/i.test(v.name)) ||
+    voices.find((v) => /en-US/i.test(v.lang) && /Natural|Aria|Jenny|Samantha|Google/i.test(v.name)) ||
     voices.find((v) => /^en-(GB|US)/i.test(v.lang)) ||
     voices.find((v) => /^en/i.test(v.lang)) ||
     null
@@ -25,28 +33,68 @@ if (typeof window !== "undefined" && "speechSynthesis" in window) {
 }
 
 function speakWord(word, audioUrl = "") {
-  const clean = String(word || "").trim();
+  const clean = String(word || "")
+    .replace(/\(.*?\)/g, "")
+    .split("/")[0]
+    .trim();
   if (!clean) return;
-  if (audioUrl) {
-    try {
-      const a = new Audio(audioUrl);
-      a.play().catch(() => _speakTTS(clean));
-      return;
-    } catch {}
+
+  // Prefer same-origin studio human MP3 (/api/tts) so it works 100% on Windows, iOS, Android & WeChat!
+  const primarySrc = `/api/tts?word=${encodeURIComponent(clean)}&accent=uk`;
+  const fallbackSrc = audioUrl && audioUrl !== primarySrc ? audioUrl : "";
+
+  try {
+    const player = _getAudioPlayer();
+    player.pause();
+    player.currentTime = 0;
+
+    let triedFallback = false;
+    player.onerror = () => {
+      if (!triedFallback && fallbackSrc) {
+        triedFallback = true;
+        player.src = fallbackSrc;
+        player.play().catch(() => _speakTTS(clean));
+      } else {
+        _speakTTS(clean);
+      }
+    };
+
+    player.src = primarySrc;
+    const playPromise = player.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {
+        if (!triedFallback && fallbackSrc) {
+          triedFallback = true;
+          player.src = fallbackSrc;
+          player.play().catch(() => _speakTTS(clean));
+        } else {
+          _speakTTS(clean);
+        }
+      });
+    }
+  } catch {
+    _speakTTS(clean);
   }
-  _speakTTS(clean);
 }
 
 function _speakTTS(text) {
   if (!("speechSynthesis" in window)) return;
   try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "en-GB";
-    u.rate = 0.92;
-    if (!_preferredVoice) _preferredVoice = _pickEnglishVoice();
-    if (_preferredVoice) u.voice = _preferredVoice;
-    window.speechSynthesis.speak(u);
+    const synth = window.speechSynthesis;
+    const doSpeak = () => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-GB";
+      u.rate = 0.92;
+      if (!_preferredVoice) _preferredVoice = _pickEnglishVoice();
+      if (_preferredVoice) u.voice = _preferredVoice;
+      synth.speak(u);
+    };
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+      setTimeout(doSpeak, 40);
+    } else {
+      doSpeak();
+    }
   } catch {}
 }
 
