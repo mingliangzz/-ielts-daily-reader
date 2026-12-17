@@ -144,18 +144,14 @@ a:hover { text-decoration: underline; }
   letter-spacing: -0.02em;
   text-decoration: none !important;
 }
-.sp-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #38BDF8 0%, #2563EB 52%, #7C3AED 100%);
-  font-size: 13px;
-  font-weight: 800;
-  color: #fff;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45);
+.sp-logo-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 .sp-nav {
   display: flex;
@@ -508,14 +504,17 @@ def _render_shell(
   <meta property="og:description" content="{html.escape(description, quote=True)}" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="{html.escape(canonical, quote=True)}" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   {adsense_head_tag()}
   <style>{_SHARED_CSS}</style>
 </head>
 <body>
   <header class="sp-topbar">
     <a class="sp-brand" href="/">
-      <span class="sp-badge">I10</span>
-      <span>YasiReading · IELTS Daily</span>
+      <img class="sp-logo-img" src="/static/brand-icon.png" alt="YasiReading" />
+      <span>YasiReading</span>
     </a>
     <nav class="sp-nav" aria-label="主导航">
       {nav_html}

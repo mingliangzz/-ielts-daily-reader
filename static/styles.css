@@ -1269,6 +1269,16 @@ html, body {
   background: var(--topic-soft);
 }
 
+.brand-logo-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
 .site-mini-footer {
   margin-top: 22px;
   padding-top: 14px;

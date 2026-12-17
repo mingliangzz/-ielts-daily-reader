@@ -638,6 +638,17 @@ class IELTSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/favicon.ico":
+            ico_path = os.path.join(STATIC_DIR, "favicon.ico")
+            if os.path.isfile(ico_path):
+                with open(ico_path, "rb") as f:
+                    ico_data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/x-icon")
+                self.send_header("Content-Length", str(len(ico_data)))
+                self.send_header("Cache-Control", "public, max-age=604800")
+                self.end_headers()
+                self.wfile.write(ico_data)
+                return
             self.send_response(204)
             self.end_headers()
             return
