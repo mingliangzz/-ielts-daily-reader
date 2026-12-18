@@ -42,7 +42,7 @@ from exam_modes import (
 )
 from text_simplifier import adapt_article_difficulty
 from quiz_generator import get_or_generate_quiz
-from cover_service import attach_covers_to_articles, get_pexels_api_key
+from cover_service import attach_covers_to_articles, has_live_photo_api
 from site_pages import (
     adsense_head_tag,
     ga4_head_tag,
@@ -449,7 +449,7 @@ def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
         payload = _select_batch_payload(cache, batch)
         # Backfill editorial covers onto older cached batches seamlessly (instant for pool/curated!)
         try:
-            if attach_covers_to_articles(payload["articles"], allow_live_api=bool(get_pexels_api_key())):
+            if attach_covers_to_articles(payload["articles"], allow_live_api=bool(has_live_photo_api())):
                 with _LOCK:
                     _save_json(cpath, cache)
         except Exception as e:
