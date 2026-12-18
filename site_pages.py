@@ -8,6 +8,8 @@ import html
 import os
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from exam_modes import CET_CHINA_CULTURE_ARTICLES
+from ielts_nlp import analyze_article
 
 BJ_TZ = timezone(timedelta(hours=8))
 SITE_DOMAIN = os.environ.get("SITE_DOMAIN", "https://yasireading.com").rstrip("/")
@@ -36,11 +38,28 @@ def adsense_head_tag() -> str:
     )
 
 
+def get_ga_measurement_id() -> str:
+    return (os.environ.get("GA_MEASUREMENT_ID") or "").strip()
+
+
+def ga4_head_tag() -> str:
+    gid = get_ga_measurement_id()
+    if not gid:
+        return "<!-- Optional GA4 tag auto-injects here when GA_MEASUREMENT_ID is set -->"
+    safe = html.escape(gid, quote=True)
+    return (
+        f'<script async src="https://www.googletagmanager.com/gtag/js?id={safe}"></script>'
+        f"<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments);}}"
+        f"gtag('js',new Date());gtag('config','{safe}');</script>"
+    )
+
+
 def render_robots_txt() -> str:
     return (
         "User-agent: *\n"
         "Allow: /\n"
         "Disallow: /api/\n"
+        "Disallow: /analytics\n"
         f"Sitemap: {SITE_DOMAIN}/sitemap.xml\n"
     )
 
@@ -57,6 +76,7 @@ def render_sitemap_xml() -> str:
     today = datetime.now(BJ_TZ).strftime("%Y-%m-%d")
     urls = [
         ("/", "daily", "1.0"),
+        ("/articles", "weekly", "0.95"),
         ("/synonyms", "weekly", "0.95"),
         ("/ielts-g", "weekly", "0.90"),
         ("/cet", "weekly", "0.95"),
@@ -67,6 +87,9 @@ def render_sitemap_xml() -> str:
         ("/disclaimer", "monthly", "0.60"),
         ("/contact", "monthly", "0.60"),
     ]
+    for a in CET_CHINA_CULTURE_ARTICLES:
+        slug = a["url"].rsplit("/", 1)[-1]
+        urls.append((f"/article/{slug}", "monthly", "0.88"))
     items = []
     for path, freq, prio in urls:
         loc = f"{SITE_DOMAIN}{path}"
@@ -481,11 +504,12 @@ def _render_shell(
     canonical = f"{SITE_DOMAIN}{canonical_path}"
     nav_items = [
         ("/", "每日精读", "home"),
+        ("/articles", "传统文化精选", "articles"),
         ("/synonyms", "雅思A词典", "synonyms"),
         ("/ielts-g", "雅思G词库", "ielts_g"),
-        ("/cet", "四六级传统文化", "cet"),
-        ("/kaoyan", "考研熟词僻义", "kaoyan"),
-        ("/guides", "提分攻略", "guides"),
+        ("/cet", "四六级词库", "cet"),
+        ("/kaoyan", "考研词库", "kaoyan"),
+        ("/guides", "攻略", "guides"),
     ]
     nav_html = "".join(
         f'<a href="{href}" class="{"active" if key == active_nav else ""}">{label}</a>'
@@ -508,6 +532,7 @@ def _render_shell(
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   {adsense_head_tag()}
+  {ga4_head_tag()}
   <style>{_SHARED_CSS}</style>
 </head>
 <body>
@@ -528,6 +553,7 @@ def _render_shell(
       <div>© {year} YasiReading (yasireading.com) · 雅思每日精选外刊精读与真题同义词库</div>
       <div class="sp-footer-links">
         <a href="/">每日 10 篇精读</a>
+        <a href="/articles">传统文化精读文库</a>
         <a href="/synonyms">雅思A同义词典</a>
         <a href="/ielts-g">雅思G职场词库</a>
         <a href="/cet">四六级传统文化</a>
@@ -1176,4 +1202,321 @@ def render_kaoyan_page(kaoyan_clusters: list) -> str:
         search_placeholder="搜索考研熟词僻义或态度词，如：address / 解决 / skeptical / 危及…",
         strategy_html=strategy,
     )
+
+
+def render_articles_index_page() -> str:
+    """SEO index page listing all 16 Chinese Traditional Culture standalone English reading passages."""
+    cards = []
+    for idx, a in enumerate(CET_CHINA_CULTURE_ARTICLES, 1):
+        slug = a["url"].rsplit("/", 1)[-1]
+        wc = sum(len(p.split()) for p in a["paragraphs"])
+        lead = a["paragraphs"][0][:145].rstrip() + "..."
+        cards.append(
+            f'<article class="syn-item" style="display:flex; flex-direction:column; justify-content:space-between; gap:10px;">'
+            f'  <div>'
+            f'    <div class="syn-top">'
+            f'      <span class="syn-tag hot">第 {idx:02d} 篇 · {wc} 词</span>'
+            f'      <span class="syn-tag">四六级 / 雅思文化</span>'
+            f'    </div>'
+            f'    <h3 style="margin:6px 0 8px; font-size:16.5px; line-height:1.38;">'
+            f'      <a href="/article/{html.escape(slug)}" style="color:#0F172A;">{html.escape(a["title"])}</a>'
+            f'    </h3>'
+            f'    <p style="margin:0; font-size:13.5px; line-height:1.6; color:#475569;">{html.escape(lead)}</p>'
+            f'  </div>'
+            f'  <div style="padding-top:6px;">'
+            f'    <a href="/article/{html.escape(slug)}" style="font-size:13.5px; font-weight:700; color:#2563EB;">阅读全文 + 真人朗读 &amp; 核心词表 →</a>'
+            f'  </div>'
+            f'</article>'
+        )
+
+    body = f"""
+    <section class="sp-hero emerald">
+      <span class="sp-hero-kicker">CHINESE CULTURE IN ENGLISH · 四六级 / 雅思 / 考研原创精读文库</span>
+      <h1>用英语讲中国故事：16 篇中国传统文化深度英文精读</h1>
+      <p>精选二十四节气、景德镇瓷器、中国茶道、苏州古典园林、敦煌数字壁画、书法、非遗刺绣、中医药、春节申遗、京剧昆曲、都江堰、甲骨文、竹文化、剪纸皮影、儒道思想与国潮复兴 16 大高频主题。每篇自带<strong>真人神经网络朗读、核心文化词表与长难句解析</strong>，可直接转发给同学一起精读！</p>
+    </section>
+
+    <div class="syn-grid" style="grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px;">
+      {"".join(cards)}
+    </div>
+    """
+    return _render_shell(
+        title="用英语讲中国故事：16篇中国传统文化英文精读文库（四六级/雅思）— YasiReading",
+        description="免费在线阅读16篇中国传统文化英文精选长文（二十四节气、非遗、瓷器、茶道、园林、敦煌、书法、中医、春节等），附免费真人英音朗读、核心词表与长难句解析。",
+        canonical_path="/articles",
+        active_nav="articles",
+        body_html=body,
+    )
+
+
+def render_standalone_article_page(slug: str):
+    """Render an individual SEO-indexable, shareable Chinese Traditional Culture reading passage page."""
+    target = None
+    target_idx = -1
+    for i, a in enumerate(CET_CHINA_CULTURE_ARTICLES):
+        if a["url"].rsplit("/", 1)[-1] == slug:
+            target = a
+            target_idx = i
+            break
+    if not target:
+        return None
+
+    analysis = analyze_article(target["title"], target["paragraphs"], target["hint"], mode="cet")
+    paras_html = []
+    for pidx, p in enumerate(analysis["paragraphs"]):
+        parts = []
+        for seg in p["segments"]:
+            if seg.get("cid"):
+                parts.append(
+                    f'<span style="border-bottom:2px solid #0D9488; background:rgba(13,148,136,0.10); border-radius:4px; padding:0 2px; cursor:pointer;" '
+                    f'data-speak="{html.escape(seg["t"], quote=True)}" title="点击听真人发音">{html.escape(seg["t"])}</span>'
+                )
+            else:
+                parts.append(html.escape(seg["t"]))
+        paras_html.append(
+            f'<p style="font-family:var(--font-serif); font-size:18px; line-height:1.92; color:#0F172A; margin:0 0 18px;" '
+            f'data-raw="{html.escape(p["raw"], quote=True)}">{"".join(parts)}</p>'
+        )
+
+    vocab_rows = []
+    for v in analysis["vocab"][:24]:
+        vocab_rows.append(
+            f'<tr>'
+            f'  <td><strong style="color:#1D4ED8; cursor:pointer;" data-speak="{html.escape(v["surface"], quote=True)}">🔊 {html.escape(v["surface"])}</strong></td>'
+            f'  <td>{html.escape(v["cn"])}</td>'
+            f'  <td style="color:#475569;">{html.escape(v["synonyms"])}</td>'
+            f'  <td><span class="syn-tag {"hot" if v["freq"] >= 3 else ""}">{html.escape(v["tag"])}</span></td>'
+            f'</tr>'
+        )
+
+    sents_html = []
+    for idx, s in enumerate(analysis["complex_sentences"][:3], 1):
+        sents_html.append(
+            f'<div class="sp-pill-box" style="margin-bottom:12px;">'
+            f'  <strong>长难句 {idx}（{s["word_count"]} 词 · 意群断句）</strong>'
+            f'  <p style="margin:4px 0 6px; font-family:var(--font-serif); color:#0F172A;">{html.escape(s["chunked"])}</p>'
+            f'  <p style="margin:0; font-size:13.5px; color:#047857;"><strong>主干提炼：</strong>{html.escape(s["skeleton"])}</p>'
+            f'</div>'
+        )
+
+    related = []
+    for offset in (1, 2, 3):
+        rel = CET_CHINA_CULTURE_ARTICLES[(target_idx + offset) % len(CET_CHINA_CULTURE_ARTICLES)]
+        rslug = rel["url"].rsplit("/", 1)[-1]
+        related.append(f'<li><a href="/article/{html.escape(rslug)}" style="font-weight:600;">{html.escape(rel["title"])}</a></li>')
+
+    body = f"""
+    <section class="sp-hero emerald">
+      <span class="sp-hero-kicker">中国传统文化英文精读 · {analysis["word_count"]} 词 · {len(analysis["vocab"])} 组核心考点词</span>
+      <h1>{html.escape(target["title"])}</h1>
+      <p>点击正文高亮词汇即可听真人英音；点击下方按钮可免费开启全文真人神经网络朗读磨耳朵，或前往 <a href="/?mode=cet" style="color:#FFF; text-decoration:underline; font-weight:700;">四六级交互精读工作台</a> 使用 4 档难度调节、生词本与真题测验！</p>
+      <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+        <button id="saPlayBtn" style="border:none; border-radius:999px; padding:10px 22px; font-size:14px; font-weight:800; background:#FFFFFF; color:#047857; cursor:pointer;">🎧 免费全文真人朗读</button>
+        <a href="/?mode=cet" style="border-radius:999px; padding:10px 20px; font-size:14px; font-weight:700; background:rgba(255,255,255,0.18); color:#FFFFFF; text-decoration:none;">进入工作台练测验 →</a>
+      </div>
+    </section>
+
+    <article class="sp-card" id="saBody">
+      {"".join(paras_html)}
+    </article>
+
+    <article class="sp-card">
+      <h2>本篇高频考点词汇与同义替换（点击词头听发音）</h2>
+      <table class="sp-table">
+        <thead><tr><th>词汇</th><th>中文释义</th><th>同义替换 / 关联表达</th><th>考频标签</th></tr></thead>
+        <tbody>{"".join(vocab_rows)}</tbody>
+      </table>
+    </article>
+
+    <article class="sp-card">
+      <h2>本篇精选长难句拆解</h2>
+      {"".join(sents_html)}
+    </article>
+
+    <article class="sp-card">
+      <h2>继续阅读更多中国传统文化英文精选</h2>
+      <ul>{"".join(related)}</ul>
+      <p style="margin-top:12px;"><a href="/articles" style="font-weight:700;">查看全部 16 篇中国传统文化英文精读文库 →</a></p>
+    </article>
+    """
+
+    script = """
+    <script>
+    (function(){
+      const wordAudio = new Audio();
+      document.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-speak]');
+        if (!el) return;
+        const w = el.dataset.speak.trim();
+        if (!w) return;
+        wordAudio.pause();
+        wordAudio.src = '/api/tts?word=' + encodeURIComponent(w) + '&accent=uk';
+        wordAudio.play().catch(() => {});
+      });
+      const playBtn = document.getElementById('saPlayBtn');
+      const paras = Array.from(document.querySelectorAll('#saBody p[data-raw]')).map(p => p.dataset.raw);
+      let playing = false, token = 0;
+      const paraAudio = new Audio();
+      playBtn.addEventListener('click', async () => {
+        if (playing) {
+          playing = false; token++; paraAudio.pause();
+          playBtn.textContent = '🎧 免费全文真人朗读';
+          return;
+        }
+        playing = true; const myTok = ++token;
+        for (let i = 0; i < paras.length; i++) {
+          if (myTok !== token) return;
+          playBtn.textContent = '⏸ 正在朗读第 ' + (i+1) + '/' + paras.length + ' 段（点击停止）';
+          try {
+            const res = await fetch('/api/tts-para', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({text: paras[i], voice: 'uk_f'})
+            });
+            if (!res.ok) continue;
+            const blob = await res.blob();
+            if (myTok !== token) return;
+            await new Promise((resolve) => {
+              paraAudio.src = URL.createObjectURL(blob);
+              paraAudio.onended = resolve;
+              paraAudio.onerror = resolve;
+              paraAudio.play().catch(resolve);
+            });
+          } catch {}
+        }
+        if (myTok === token) { playing = false; playBtn.textContent = '🎧 重新全文朗读'; }
+      });
+    })();
+    </script>
+    """
+    return _render_shell(
+        title=f"{target['title']} — 中国传统文化英文精读 | YasiReading",
+        description=target["paragraphs"][0][:155],
+        canonical_path=f"/article/{slug}",
+        active_nav="articles",
+        body_html=body,
+        extra_script=script,
+    )
+
+
+def render_analytics_page(stats: dict) -> str:
+    """Private owner real-time traffic statistics dashboard (noindex, privacy-preserving)."""
+    today = datetime.now(BJ_TZ).strftime("%Y-%m-%d")
+    daily = stats.get("daily", {})
+    today_pv = daily.get(today, 0)
+    total_pv = stats.get("total_pv", 0)
+    devices = stats.get("devices", {})
+    mob = devices.get("mobile", 0)
+    desk = devices.get("desktop", 0)
+    tot_dev = max(1, mob + desk)
+    mob_pct = round(mob * 100 / tot_dev, 1)
+
+    modes = stats.get("modes", {})
+    mode_rows = "".join(
+        f"<tr><td><strong>{html.escape(k)}</strong></td><td>{v}</td></tr>"
+        for k, v in sorted(modes.items(), key=lambda x: -x[1])
+    ) or "<tr><td colspan='2'>暂无数据</td></tr>"
+
+    recent_days = "".join(
+        f"<tr><td>{html.escape(d)}</td><td><strong>{cnt}</strong> 次访问</td></tr>"
+        for d, cnt in sorted(daily.items(), reverse=True)[:14]
+    ) or "<tr><td colspan='2'>暂无数据</td></tr>"
+
+    pages = stats.get("pages", {})
+    page_rows = "".join(
+        f"<tr><td><code>{html.escape(p)}</code></td><td>{cnt}</td></tr>"
+        for p, cnt in sorted(pages.items(), key=lambda x: -x[1])[:12]
+    ) or "<tr><td colspan='2'>暂无数据</td></tr>"
+
+    ga_status = f"已接入 Google Analytics 4 ({html.escape(get_ga_measurement_id())})" if get_ga_measurement_id() else "未配置 GA4（可在 Render 环境变量加 GA_MEASUREMENT_ID=G-XXXX 开启，下方内置统计已自动生效）"
+
+    body = f"""
+    <section class="sp-hero">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <span class="sp-hero-kicker" style="margin:0;">SITE ANALYTICS · 站长实时访问统计面板</span>
+        <a href="/analytics?logout=1" style="font-size:12.5px; font-weight:700; color:#FFFFFF; background:rgba(255,255,255,0.18); padding:6px 14px; border-radius:999px; text-decoration:none;">退出锁定</a>
+      </div>
+      <h1 style="margin-top:12px;">YasiReading 访问数据看板</h1>
+      <p>{ga_status}</p>
+    </section>
+
+    <div class="sp-grid-2" style="margin-bottom:20px;">
+      <div class="sp-card" style="margin:0;">
+        <div style="font-size:13px; color:#64748B; font-weight:700;">今日页面访问量（{today}）</div>
+        <div style="font-size:38px; font-weight:900; color:#1D4ED8; margin-top:6px;">{today_pv:,}</div>
+      </div>
+      <div class="sp-card" style="margin:0;">
+        <div style="font-size:13px; color:#64748B; font-weight:700;">累计总访问量 · 手机端占比</div>
+        <div style="font-size:38px; font-weight:900; color:#059669; margin-top:6px;">{total_pv:,} <span style="font-size:18px; color:#475569;">(手机 {mob_pct}%)</span></div>
+      </div>
+    </div>
+
+    <div class="sp-grid-2">
+      <article class="sp-card">
+        <h2>四大考试频道热度</h2>
+        <table class="sp-table"><thead><tr><th>频道</th><th>加载次数</th></tr></thead><tbody>{mode_rows}</tbody></table>
+      </article>
+      <article class="sp-card">
+        <h2>近 14 天每日访问趋势</h2>
+        <table class="sp-table"><thead><tr><th>北京时间日期</th><th>访问量</th></tr></thead><tbody>{recent_days}</tbody></table>
+      </article>
+    </div>
+
+    <article class="sp-card">
+      <h2>最受欢迎页面 TOP 12</h2>
+      <table class="sp-table"><thead><tr><th>页面路径</th><th>访问量</th></tr></thead><tbody>{page_rows}</tbody></table>
+    </article>
+    """
+    html_doc = _render_shell(
+        title="站点访问统计 — YasiReading",
+        description="YasiReading 站长实时流量统计面板",
+        canonical_path="/analytics",
+        active_nav="home",
+        body_html=body,
+    )
+    return html_doc.replace('<meta name="viewport"', '<meta name="robots" content="noindex,nofollow" />\n  <meta name="viewport"', 1)
+
+
+def render_analytics_login_page(configured: bool = True, error_msg: str = "") -> str:
+    """Password lock screen for /analytics so only the site owner can view traffic data."""
+    if not configured:
+        inner = """
+        <h2>站长统计看板已自动锁定</h2>
+        <p>为保护站点数据隐私，请在 <strong>Render → Environment</strong> 中添加环境变量：</p>
+        <p style="background:#F8FAFC; padding:12px 14px; border-radius:10px; font-family:monospace; color:#0F172A; border:1px solid rgba(15,23,42,0.1);">
+          Key: <strong>ANALYTICS_KEY</strong><br/>
+          Value: <strong>（你自定义的专属密码）</strong>
+        </p>
+        <p>保存并等 Render 重启后，回到本页输入密码即可查看实时访问数据。</p>
+        """
+    else:
+        err_html = f'<div style="margin-bottom:12px; padding:10px 12px; border-radius:10px; background:rgba(245,158,11,0.14); color:#B45309; font-size:13.5px; font-weight:600;">{html.escape(error_msg)}</div>' if error_msg else ""
+        inner = f"""
+        <h2>请输入站长访问密码</h2>
+        <p>本页面仅对网站管理员开放，输入你在 Render 设置的 <code>ANALYTICS_KEY</code> 后 30 天内免重复登录。</p>
+        {err_html}
+        <form method="POST" action="/analytics" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
+          <input type="password" name="key" required autofocus placeholder="输入站长密码…" style="flex:1; min-width:220px; padding:11px 14px; border-radius:11px; border:1.5px solid rgba(15,23,42,0.16); font-size:15px; outline:none;" />
+          <button type="submit" style="border:none; border-radius:11px; padding:11px 24px; font-size:15px; font-weight:700; color:#FFFFFF; background:linear-gradient(135deg,#2563EB,#06B6D4); cursor:pointer;">解锁看板</button>
+        </form>
+        """
+    body = f"""
+    <section class="sp-hero">
+      <span class="sp-hero-kicker">OWNER ACCESS ONLY · 站长专属权限</span>
+      <h1>YasiReading 数据看板已加密保护</h1>
+      <p>仅网站管理员输入专属密码后可查看流量统计，普通访客无法访问。</p>
+    </section>
+    <article class="sp-card" style="max-width:620px; margin:0 auto;">
+      {inner}
+    </article>
+    """
+    html_doc = _render_shell(
+        title="站长权限验证 — YasiReading",
+        description="YasiReading 站长数据看板登录验证",
+        canonical_path="/analytics",
+        active_nav="home",
+        body_html=body,
+    )
+    return html_doc.replace('<meta name="viewport"', '<meta name="robots" content="noindex,nofollow" />\n  <meta name="viewport"', 1)
+
 

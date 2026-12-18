@@ -7,6 +7,7 @@ Zero external web framework required (uses Python stdlib ThreadingHTTPServer).
 import asyncio
 import concurrent.futures
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -14,6 +15,7 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -39,11 +41,17 @@ from exam_modes import (
     normalize_mode,
 )
 from text_simplifier import adapt_article_difficulty
+from quiz_generator import get_or_generate_quiz
 from site_pages import (
     adsense_head_tag,
+    ga4_head_tag,
     get_adsense_client_id,
+    get_ga_measurement_id,
     render_about_page,
     render_ads_txt,
+    render_analytics_login_page,
+    render_analytics_page,
+    render_articles_index_page,
     render_cet_page,
     render_contact_page,
     render_disclaimer_page,
@@ -53,6 +61,7 @@ from site_pages import (
     render_privacy_page,
     render_robots_txt,
     render_sitemap_xml,
+    render_standalone_article_page,
     render_synonyms_page,
 )
 
@@ -64,6 +73,8 @@ DAILY_CACHE_PATH = os.path.join(DATA_DIR, "daily_cache.json")
 USER_STATE_PATH = os.path.join(DATA_DIR, "user_state.json")
 DICT_CACHE_PATH = os.path.join(DATA_DIR, "dict_cache.json")
 TRANS_CACHE_PATH = os.path.join(DATA_DIR, "trans_cache.json")
+TRAFFIC_STATS_PATH = os.path.join(DATA_DIR, "traffic_stats.json")
+_STATS_DIRTY = 0
 
 _LOCK = threading.RLock()
 _REFRESHING_MODES = set()
@@ -211,12 +222,87 @@ def _daily_cache_path(mode: str = "ielts_a") -> str:
 
 
 def _get_cached_page(route: str, builder):
-    key = (route, get_adsense_client_id())
+    key = (route, get_adsense_client_id(), get_ga_measurement_id())
     html_str = _PAGE_CACHE.get(key)
     if html_str is None:
         html_str = builder()
         _PAGE_CACHE[key] = html_str
     return html_str
+
+
+_TRAFFIC_MEM = None
+
+
+def _get_analytics_secret() -> str:
+    return (os.environ.get("ANALYTICS_KEY") or "").strip()
+
+
+def _analytics_cookie_token(secret: str) -> str:
+    return hmac.new(secret.encode("utf-8"), b"yasireading_admin_v1", hashlib.sha256).hexdigest()
+
+
+def _is_analytics_authorized(headers, qs: dict) -> bool:
+    secret = _get_analytics_secret()
+    if not secret:
+        return False
+    # Check query param ?key=...
+    qkey = ((qs.get("key") or [""])[0]).strip()
+    if qkey and hmac.compare_digest(qkey, secret):
+        return True
+    # Check HttpOnly cookie yr_admin
+    raw_cookie = headers.get("Cookie", "")
+    if raw_cookie:
+        try:
+            c = SimpleCookie()
+            c.load(raw_cookie)
+            if "yr_admin" in c:
+                expected = _analytics_cookie_token(secret)
+                if hmac.compare_digest(c["yr_admin"].value, expected):
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+def _get_traffic_stats() -> dict:
+    global _TRAFFIC_MEM
+    with _LOCK:
+        if _TRAFFIC_MEM is None:
+            _TRAFFIC_MEM = _load_json(TRAFFIC_STATS_PATH, {
+                "total_pv": 0,
+                "daily": {},
+                "devices": {"mobile": 0, "desktop": 0},
+                "modes": {},
+                "pages": {},
+            })
+        return _TRAFFIC_MEM
+
+
+def record_visit(page_path: str, ua: str = "", mode: str = ""):
+    """Privacy-preserving traffic counter (no IP/cookies stored; skips bots & health monitors)."""
+    global _STATS_DIRTY
+    ual = (ua or "").lower()
+    if any(b in ual for b in ("uptimerobot", "bot", "spider", "crawler", "headless", "curl")):
+        return
+    is_mobile = any(m in ual for m in ("iphone", "android", "mobile", "ipad", "micromessenger"))
+    today = beijing_today_str()
+    with _LOCK:
+        st = _get_traffic_stats()
+        if page_path:
+            st["total_pv"] = int(st.get("total_pv", 0)) + 1
+            st["daily"][today] = int(st["daily"].get(today, 0)) + 1
+            dev_key = "mobile" if is_mobile else "desktop"
+            st["devices"][dev_key] = int(st["devices"].get(dev_key, 0)) + 1
+            st["pages"][page_path] = int(st["pages"].get(page_path, 0)) + 1
+        if mode:
+            st["modes"][mode] = int(st["modes"].get(mode, 0)) + 1
+        _STATS_DIRTY += 1
+        if _STATS_DIRTY >= 5:
+            _STATS_DIRTY = 0
+            try:
+                _save_json(TRAFFIC_STATS_PATH, st)
+            except Exception:
+                pass
 
 
 def fetch_tts_audio(word: str, accent: str = "uk") -> bytes:
@@ -703,6 +789,7 @@ class IELTSHandler(BaseHTTPRequestHandler):
         if path == "/api/daily":
             try:
                 m = normalize_mode((qs.get("mode") or ["ielts_a"])[0])
+                record_visit("", self.headers.get("User-Agent", ""), mode=m)
                 try:
                     req_batch = max(1, int((qs.get("batch") or ["1"])[0]))
                 except Exception:
@@ -768,6 +855,13 @@ class IELTSHandler(BaseHTTPRequestHandler):
             self._send_json({"status": "ok", "beijing_now": beijing_now().strftime("%Y-%m-%d %H:%M:%S")})
             return
 
+        if path == "/api/stats":
+            if not _is_analytics_authorized(self.headers, qs):
+                self._send_json({"error": "Unauthorized"}, status=403)
+                return
+            self._send_json(_get_traffic_stats())
+            return
+
         if path == "/favicon.ico":
             ico_path = os.path.join(STATIC_DIR, "favicon.ico")
             if os.path.isfile(ico_path):
@@ -794,11 +888,53 @@ class IELTSHandler(BaseHTTPRequestHandler):
         if path == "/sitemap.xml":
             self._send_text(render_sitemap_xml(), "application/xml; charset=utf-8")
             return
+        if path in ("/analytics", "/analytics/"):
+            secret = _get_analytics_secret()
+            if (qs.get("logout") or [""])[0] == "1":
+                self.send_response(302)
+                self.send_header("Set-Cookie", "yr_admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+                self.send_header("Location", "/analytics")
+                self.end_headers()
+                return
+            if not secret:
+                self._send_text(render_analytics_login_page(configured=False), "text/html; charset=utf-8", status=403)
+                return
+            qkey = ((qs.get("key") or [""])[0]).strip()
+            if qkey:
+                if hmac.compare_digest(qkey, secret):
+                    tok = _analytics_cookie_token(secret)
+                    self.send_response(302)
+                    self.send_header("Set-Cookie", f"yr_admin={tok}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax")
+                    self.send_header("Location", "/analytics")
+                    self.end_headers()
+                    return
+                self._send_text(render_analytics_login_page(configured=True, error_msg="密码不正确，请重试"), "text/html; charset=utf-8", status=403)
+                return
+            if not _is_analytics_authorized(self.headers, qs):
+                self._send_text(render_analytics_login_page(configured=True), "text/html; charset=utf-8", status=401)
+                return
+            self._send_text(render_analytics_page(_get_traffic_stats()), "text/html; charset=utf-8")
+            return
+        if path in ("/articles", "/articles/"):
+            record_visit("/articles", self.headers.get("User-Agent", ""))
+            self._send_text(_get_cached_page("/articles", render_articles_index_page), "text/html; charset=utf-8")
+            return
+        if path.startswith("/article/"):
+            slug = path[len("/article/"):].strip("/")
+            html_out = _get_cached_page(f"/article/{slug}", lambda: render_standalone_article_page(slug))
+            if not html_out:
+                self.send_error(404, "Article Not Found")
+                return
+            record_visit(f"/article/{slug}", self.headers.get("User-Agent", ""))
+            self._send_text(html_out, "text/html; charset=utf-8")
+            return
         if path in ("/synonyms", "/synonyms/"):
+            record_visit("/synonyms", self.headers.get("User-Agent", ""))
             html_out = _get_cached_page("/synonyms", lambda: render_synonyms_page(get_lexicon()[0]))
             self._send_text(html_out, "text/html; charset=utf-8")
             return
         if path in ("/ielts-g", "/ielts-g/"):
+            record_visit("/ielts-g", self.headers.get("User-Agent", ""))
             def _build_g():
                 lex_g, _ = get_mode_lexicon("ielts_g")
                 items = sorted(lex_g.get("mode_only_clusters", {}).values(), key=lambda c: int(c["id"]))
@@ -806,6 +942,7 @@ class IELTSHandler(BaseHTTPRequestHandler):
             self._send_text(_get_cached_page("/ielts-g", _build_g), "text/html; charset=utf-8")
             return
         if path in ("/cet", "/cet/"):
+            record_visit("/cet", self.headers.get("User-Agent", ""))
             def _build_cet():
                 lex_c, _ = get_mode_lexicon("cet")
                 items = sorted(lex_c.get("mode_only_clusters", {}).values(), key=lambda c: int(c["id"]))
@@ -813,6 +950,7 @@ class IELTSHandler(BaseHTTPRequestHandler):
             self._send_text(_get_cached_page("/cet", _build_cet), "text/html; charset=utf-8")
             return
         if path in ("/kaoyan", "/kaoyan/"):
+            record_visit("/kaoyan", self.headers.get("User-Agent", ""))
             def _build_ky():
                 lex_k, _ = get_mode_lexicon("kaoyan")
                 items = sorted(lex_k.get("mode_only_clusters", {}).values(), key=lambda c: int(c["id"]))
@@ -820,6 +958,7 @@ class IELTSHandler(BaseHTTPRequestHandler):
             self._send_text(_get_cached_page("/kaoyan", _build_ky), "text/html; charset=utf-8")
             return
         if path in ("/guides", "/guides/"):
+            record_visit("/guides", self.headers.get("User-Agent", ""))
             self._send_text(_get_cached_page("/guides", render_guides_page), "text/html; charset=utf-8")
             return
         if path in ("/about", "/about/"):
@@ -852,7 +991,12 @@ class IELTSHandler(BaseHTTPRequestHandler):
         with open(safe_path, "rb") as f:
             data = f.read()
         if rel == "index.html":
-            html_str = data.decode("utf-8").replace("<!-- ADSENSE_HEAD -->", adsense_head_tag())
+            record_visit("/", self.headers.get("User-Agent", ""))
+            html_str = (
+                data.decode("utf-8")
+                .replace("<!-- ADSENSE_HEAD -->", adsense_head_tag())
+                .replace("<!-- GA4_HEAD -->", ga4_head_tag())
+            )
             data = html_str.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", (ctype or "application/octet-stream") + ("; charset=utf-8" if (ctype or "").startswith("text/") or (ctype or "").endswith("javascript") else ""))
@@ -863,6 +1007,25 @@ class IELTSHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path in ("/analytics", "/analytics/"):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(max(0, length)).decode("utf-8", errors="ignore")
+            form = parse_qs(raw)
+            submitted = ((form.get("key") or [""])[0]).strip()
+            secret = _get_analytics_secret()
+            if not secret:
+                self._send_text(render_analytics_login_page(configured=False), "text/html; charset=utf-8", status=403)
+                return
+            if submitted and hmac.compare_digest(submitted, secret):
+                tok = _analytics_cookie_token(secret)
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"yr_admin={tok}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax")
+                self.send_header("Location", "/analytics")
+                self.end_headers()
+                return
+            self._send_text(render_analytics_login_page(configured=True, error_msg="密码不正确，请核对 Render 中设置的 ANALYTICS_KEY"), "text/html; charset=utf-8", status=403)
+            return
 
         try:
             body = self._read_json_body()
@@ -948,6 +1111,22 @@ class IELTSHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": "missing paragraphs"}, status=400)
                     return
                 res = adapt_article_difficulty(aid, title, paragraphs, level, source)
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=500)
+            return
+
+        if path == "/api/article-quiz":
+            try:
+                aid = str(body.get("id", ""))
+                title = str(body.get("title", ""))
+                paragraphs = body.get("paragraphs") or []
+                vocab = body.get("vocab") or []
+                mode = str(body.get("mode", "ielts_a"))
+                if not paragraphs:
+                    self._send_json({"error": "missing paragraphs"}, status=400)
+                    return
+                res = get_or_generate_quiz(aid, title, paragraphs, vocab, mode)
                 self._send_json(res)
             except Exception as e:
                 self._send_json({"error": str(e)}, status=500)

@@ -236,6 +236,13 @@ const state = {
   flashcardMode: false,
   flashcardIdx: 0,
   flashcardFlipped: false,
+  nbFilter: "all",       // all | due | mastered
+  nbSyncOpen: false,
+  quizCache: {},         // `${mode}:${aid}` -> quiz payload
+  quizAnswers: {},       // `${mode}:${aid}` -> { qIdx: optIdx }
+  quizSubmitted: {},     // `${mode}:${aid}` -> boolean
+  selectedText: "",
+  mobileView: "reader",
   zhCache: {},
 };
 
@@ -1201,6 +1208,7 @@ function renderParagraphHTML(paraObj, idx) {
 
 function selectArticle(aid) {
   stopFullArticleAudio(true);
+  hideSelectionPop();
   state.activeArticleId = aid;
   state.activeLevel = "original";
   resetTimer();
@@ -1213,6 +1221,18 @@ function selectArticle(aid) {
   applyDynamicTopicTheme(orig.topic.id);
   renderArticleList();
   renderReaderView();
+  if (window.innerWidth <= 860) {
+    setMobileView("reader");
+  }
+}
+
+function setMobileView(view) {
+  state.mobileView = view;
+  const ws = $("workspace");
+  if (ws) ws.setAttribute("data-mobile-view", view);
+  document.querySelectorAll("#mobileTabbar .mob-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mobView === view);
+  });
 }
 
 function renderReaderView() {
@@ -1297,9 +1317,11 @@ function renderReaderView() {
     <div class="article-sheet">
       <article class="article-body ${state.highlightOn ? "hl-on" : ""}" id="articleBody" style="font-size:${state.fontSize}px;">
         ${art.paragraphs.map((p, idx) => renderParagraphHTML(p, idx)).join("")}
-        ${art.is_excerpt ? `<div class="excerpt-banner">已精选截取前 ${art.word_count} 词作为标准雅思精读篇幅，可在 <a href="${escapeHtml(art.url)}" target="_blank" rel="noopener">原外刊页面 ↗</a> 阅读完整全文。</div>` : ""}
+        ${art.is_excerpt ? `<div class="excerpt-banner">已精选截取前 ${art.word_count} 词作为标准精读篇幅，可在 <a href="${escapeHtml(art.url)}" target="_blank" rel="noopener">原页面 ↗</a> 阅读完整全文。</div>` : ""}
       </article>
     </div>
+
+    <section class="quiz-card" id="quizCardSection"></section>
 
     <div class="finish-footer">
       <div>
@@ -1314,6 +1336,7 @@ function renderReaderView() {
     <footer class="site-mini-footer">
       <span>YasiReading (yasireading.com) · 每日雅思精读训练营</span>
       <nav class="site-mini-links" aria-label="页脚导航">
+        <a href="/articles">传统文化文库</a>
         <a href="/synonyms">雅思A词典</a>
         <a href="/ielts-g">雅思G词库</a>
         <a href="/cet">四六级传统文化</a>
@@ -1410,9 +1433,211 @@ function renderReaderView() {
     }
   });
 
+  $("articleBody").addEventListener("mouseup", handleArticleTextSelection);
+  $("articleBody").addEventListener("touchend", () => setTimeout(handleArticleTextSelection, 60));
+
+  renderQuizSection();
+
   $("tabVocabCnt").textContent = art.vocab.length;
   $("tabSyntaxCnt").textContent = art.complex_sentences.length;
   renderInspector();
+}
+
+// ===== SELECTION PHRASE / SENTENCE TRANSLATE & SPEAK POPOVER =====
+function hideSelectionPop() {
+  const pop = $("selectionPop");
+  if (pop) pop.classList.remove("show");
+  const res = $("selResult");
+  if (res) { res.style.display = "none"; res.textContent = ""; }
+  state.selectedText = "";
+}
+
+function handleArticleTextSelection() {
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || sel.isCollapsed) return;
+  const txt = sel.toString().trim().replace(/\s+/g, " ");
+  // Trigger only for phrases/sentences (>=2 words, 6..450 chars); single-word clicks use wordPopup!
+  if (txt.length < 6 || txt.length > 450 || !txt.includes(" ")) return;
+  const body = $("articleBody");
+  if (!body || !body.contains(sel.anchorNode)) return;
+
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return;
+
+  state.selectedText = txt;
+  hideWordPopup();
+  const pop = $("selectionPop");
+  const res = $("selResult");
+  res.style.display = "none";
+  res.textContent = "";
+  const disBtn = $("selDissectBtn");
+  if (disBtn) disBtn.style.display = txt.split(" ").length >= 8 ? "inline-flex" : "none";
+
+  const left = Math.min(window.innerWidth - 360, Math.max(12, rect.left));
+  const top = Math.max(60, rect.top - 52);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+  pop.classList.add("show");
+}
+
+// ===== END-OF-ARTICLE INTERACTIVE EXAM QUIZ =====
+function renderQuizSection() {
+  const sec = $("quizCardSection");
+  const art = getDisplayArticle();
+  if (!sec || !art) return;
+  const key = `${state.activeMode}:${art.id}`;
+  const quiz = state.quizCache[key];
+
+  if (!quiz) {
+    sec.innerHTML = `
+      <div class="quiz-head">
+        <div>
+          <div style="font-size:15px; font-weight:800; color:var(--text);">读懂测试 · 本篇真题风格小测验（4 题）</div>
+          <div style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">
+            按当前「${escapeHtml((state.modeInfo && state.modeInfo.name) || "雅思")}」考法出题，交卷即出中文解析并高亮定位原文依据句。
+          </div>
+        </div>
+        <button class="btn btn-topic" id="loadQuizBtn">开始自测 (4 题)</button>
+      </div>
+    `;
+    $("loadQuizBtn").addEventListener("click", loadArticleQuiz);
+    return;
+  }
+
+  const qs = quiz.questions || [];
+  const answers = state.quizAnswers[key] || {};
+  const submitted = !!state.quizSubmitted[key];
+  let correctCnt = 0;
+  if (submitted) {
+    qs.forEach((q, idx) => {
+      if (answers[idx] === q.answer) correctCnt += 1;
+    });
+  }
+
+  sec.innerHTML = `
+    <div class="quiz-head">
+      <div>
+        <div style="font-size:15px; font-weight:800; color:var(--text);">
+          本篇阅读理解小测验 ${submitted ? `· 得分 <span style="color:var(--emerald);">${correctCnt} / ${qs.length}</span>` : `(${qs.length} 题)`}
+        </div>
+        <div style="font-size:12px; color:var(--text-tertiary); margin-top:2px;">
+          ${escapeHtml(quiz.engine || "智能考点命题")} · 做完点击交卷核对解析与原文定位
+        </div>
+      </div>
+      ${
+        submitted
+          ? `<button class="btn btn-xs" id="retryQuizBtn">重做本篇测验</button>`
+          : `<button class="btn btn-xs btn-topic" id="submitQuizBtn">提交交卷</button>`
+      }
+    </div>
+    ${qs
+      .map((q, qi) => {
+        const picked = answers[qi];
+        return `
+        <div class="quiz-q">
+          <span class="quiz-q-badge">第 ${qi + 1} 题 · ${escapeHtml(q.badge || "阅读理解")}</span>
+          <div class="quiz-q-text">${escapeHtml(q.question)}</div>
+          <div class="quiz-opts">
+            ${q.options
+              .map((opt, oi) => {
+                let cls = "quiz-opt";
+                if (submitted) {
+                  if (oi === q.answer) cls += " correct";
+                  else if (picked === oi) cls += " wrong";
+                } else if (picked === oi) {
+                  cls += " selected";
+                }
+                return `<button class="${cls}" data-quiz-q="${qi}" data-quiz-o="${oi}" ${submitted ? "disabled" : ""}>${escapeHtml(opt)}</button>`;
+              })
+              .join("")}
+          </div>
+          ${
+            submitted
+              ? `<div class="quiz-exp">
+                  <div><strong>${picked === q.answer ? "回答正确" : "解析提示"}：</strong>${escapeHtml(q.explanation)}</div>
+                  <div style="margin-top:6px;">
+                    <button class="btn btn-xs btn-ghost" data-locate-para="${q.evidence_para}">定位原文第 ${Number(q.evidence_para) + 1} 段依据句 ↑</button>
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>`;
+      })
+      .join("")}
+  `;
+
+  if (!submitted) {
+    sec.querySelectorAll("[data-quiz-q]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!state.quizAnswers[key]) state.quizAnswers[key] = {};
+        state.quizAnswers[key][Number(btn.dataset.quizQ)] = Number(btn.dataset.quizO);
+        renderQuizSection();
+      });
+    });
+    const subBtn = $("submitQuizBtn");
+    if (subBtn) {
+      subBtn.addEventListener("click", () => {
+        state.quizSubmitted[key] = true;
+        renderQuizSection();
+        let ok = 0;
+        qs.forEach((q, idx) => { if ((state.quizAnswers[key] || {})[idx] === q.answer) ok++; });
+        showToast(`测验交卷完成！答对 ${ok} / ${qs.length} 题`);
+      });
+    }
+  } else {
+    const rBtn = $("retryQuizBtn");
+    if (rBtn) {
+      rBtn.addEventListener("click", () => {
+        state.quizAnswers[key] = {};
+        state.quizSubmitted[key] = false;
+        renderQuizSection();
+      });
+    }
+    sec.querySelectorAll("[data-locate-para]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pidx = Number(btn.dataset.locatePara);
+        document.querySelectorAll(".para-wrap.is-evidence").forEach((el) => el.classList.remove("is-evidence"));
+        const target = document.querySelector(`.para-wrap[data-pidx="${pidx}"]`);
+        if (target) {
+          target.classList.add("is-evidence");
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          setTimeout(() => target.classList.remove("is-evidence"), 5000);
+        }
+      });
+    });
+  }
+}
+
+async function loadArticleQuiz() {
+  const art = getDisplayArticle();
+  if (!art) return;
+  const key = `${state.activeMode}:${art.id}`;
+  const btn = $("loadQuizBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "出题中…"; }
+  try {
+    const res = await fetch("/api/article-quiz", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: art.id,
+        title: art.title,
+        paragraphs: art.paragraphs.map((p) => p.raw),
+        vocab: art.vocab || [],
+        mode: state.activeMode,
+      }),
+    });
+    const data = await res.json();
+    if (data.error || !data.questions || !data.questions.length) {
+      throw new Error(data.error || "暂未能生成测验题");
+    }
+    state.quizCache[key] = data;
+    state.quizAnswers[key] = {};
+    state.quizSubmitted[key] = false;
+    renderQuizSection();
+  } catch (e) {
+    showToast("生成小测验失败：" + e.message);
+    if (btn) { btn.disabled = false; btn.textContent = "重试自测"; }
+  }
 }
 
 async function toggleParagraphTranslate(pidx, art) {
@@ -1560,20 +1785,24 @@ function hideWordPopup() {
 
 function saveWordToNotebook(item) {
   const key = item.word.trim().toLowerCase();
+  const now = Date.now();
+  const prev = state.savedVocab[key];
   state.savedVocab[key] = {
     word: item.word,
     cn: item.cn || "",
     phonetic: item.phonetic || "",
     synonyms: item.synonyms || "",
     note: item.note || "",
-    mastered: false,
-    added_at: getBeijingParts().dateStr,
+    mastered: prev ? !!prev.mastered : false,
+    added_at: (prev && prev.added_at) || getBeijingParts().dateStr,
+    review_stage: prev ? Number(prev.review_stage || 0) : 0,
+    next_review_ts: prev && prev.next_review_ts ? prev.next_review_ts : now + 86400000,
   };
   saveLocal(LS_VOCAB, state.savedVocab);
   updateTopStats();
   updatePopupSaveBtn();
   if (state.activeTab === "vocab") renderInspector();
-  showToast(`已收藏「${item.word}」到生词本`);
+  showToast(`已收藏「${item.word}」到生词本（明天艾宾浩斯自动提醒复习）`);
 }
 
 // ===== RIGHT INSPECTOR =====
@@ -1888,7 +2117,85 @@ async function runCustomSentenceAnalysis() {
   }
 }
 
-// ===== VOCAB NOTEBOOK =====
+// ===== VOCAB NOTEBOOK (EBBINGHAUS REVIEW + CROSS-DEVICE SYNC CODE) =====
+const EBBINGHAUS_DAYS = [1, 3, 7, 15, 30];
+
+function isWordDueForReview(item) {
+  if (!item || item.mastered) return false;
+  if (!item.next_review_ts) return true;
+  return Date.now() >= Number(item.next_review_ts);
+}
+
+function advanceWordReview(word) {
+  const key = word.toLowerCase();
+  const item = state.savedVocab[key];
+  if (!item) return;
+  const stg = Math.min(EBBINGHAUS_DAYS.length - 1, Number(item.review_stage || 0) + 1);
+  const days = EBBINGHAUS_DAYS[stg];
+  item.review_stage = stg;
+  item.next_review_ts = Date.now() + days * 86400000;
+  if (stg >= EBBINGHAUS_DAYS.length - 1) item.mastered = true;
+  saveLocal(LS_VOCAB, state.savedVocab);
+  showToast(`已巩固「${item.word}」，艾宾浩斯计划 ${days} 天后再复习`);
+}
+
+function generateSyncCode() {
+  const payload = {
+    v: 1,
+    vocab: state.savedVocab,
+    read: state.readArticles,
+    goal: state.wordGoal,
+    meta: state.meta,
+  };
+  const jsonStr = JSON.stringify(payload);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let bin = "";
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return "YR1:" + btoa(bin);
+}
+
+function restoreFromSyncCode(rawCode) {
+  const code = (rawCode || "").trim();
+  if (!code.startsWith("YR1:")) {
+    showToast("同步码格式无效（应以 YR1: 开头）");
+    return false;
+  }
+  try {
+    const bin = atob(code.slice(4));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (data.vocab && typeof data.vocab === "object") {
+      state.savedVocab = Object.assign({}, state.savedVocab, data.vocab);
+      saveLocal(LS_VOCAB, state.savedVocab);
+    }
+    if (data.read && typeof data.read === "object") {
+      state.readArticles = Object.assign({}, state.readArticles, data.read);
+      saveLocal(LS_READ, state.readArticles);
+    }
+    if (data.goal) {
+      state.wordGoal = Number(data.goal) || 5000;
+      saveLocal(LS_WORD_GOAL, state.wordGoal);
+    }
+    if (data.meta && typeof data.meta === "object") {
+      state.meta = {
+        audio_finished: Math.max(Number((state.meta && state.meta.audio_finished) || 0), Number(data.meta.audio_finished || 0)),
+        unlocked_badges: Array.from(new Set([...((state.meta && state.meta.unlocked_badges) || []), ...(data.meta.unlocked_badges || [])])),
+      };
+      saveLocal(LS_META, state.meta);
+    }
+    updateTopStats();
+    renderArticleList();
+    renderInspector();
+    renderNotebook();
+    showToast("同步成功！生词本、阅读字数与成就徽章已合并恢复");
+    return true;
+  } catch {
+    showToast("同步码解析失败，请确认复制完整");
+    return false;
+  }
+}
+
 function openNotebook() {
   $("notebookBackdrop").classList.add("show");
   renderNotebook();
@@ -1899,20 +2206,81 @@ function closeNotebook() {
 
 function renderNotebook() {
   const body = $("notebookBody");
-  const list = Object.values(state.savedVocab).reverse();
+  const allList = Object.values(state.savedVocab).reverse();
+  const dueList = allList.filter(isWordDueForReview);
+  const masteredList = allList.filter((x) => x.mastered);
+
+  const syncHtml = state.nbSyncOpen
+    ? `<div class="sync-box">
+        <div style="font-weight:700; color:var(--text);">跨设备同步码（免注册在手机/电脑间同步生词本与战绩）</div>
+        <div style="margin-top:4px;">点「复制本机同步码」发到微信，在新设备粘贴并点「恢复合并」即可。</div>
+        <textarea id="syncCodeArea" placeholder="在此粘贴另一台设备的 YR1:... 同步码">${escapeHtml(generateSyncCode())}</textarea>
+        <div style="display:flex; gap:6px; justify-content:flex-end;">
+          <button class="btn btn-xs btn-topic" id="copySyncBtn">复制本机同步码</button>
+          <button class="btn btn-xs btn-active" id="applySyncBtn">粘贴并恢复合并</button>
+        </div>
+      </div>`
+    : "";
+
+  const filterBar = `
+    <div class="nb-filter-row">
+      <button class="goal-chip ${state.nbFilter === "all" ? "active" : ""}" data-nbf="all">全部 (${allList.length})</button>
+      <button class="goal-chip ${state.nbFilter === "due" ? "active" : ""}" data-nbf="due">今日待复习 (${dueList.length})</button>
+      <button class="goal-chip ${state.nbFilter === "mastered" ? "active" : ""}" data-nbf="mastered">已掌握 (${masteredList.length})</button>
+    </div>
+  `;
+
+  const list = state.nbFilter === "due" ? dueList : state.nbFilter === "mastered" ? masteredList : allList;
+
+  const bindSyncAndFilters = () => {
+    body.querySelectorAll("[data-nbf]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.nbFilter = b.dataset.nbf;
+        state.flashcardIdx = 0;
+        renderNotebook();
+      });
+    });
+    const cp = $("copySyncBtn");
+    if (cp) {
+      cp.addEventListener("click", async () => {
+        const code = generateSyncCode();
+        const ta = $("syncCodeArea");
+        if (ta) ta.value = code;
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast("已复制同步码！微信发给另一台设备即可一键恢复");
+        } catch {
+          if (ta) { ta.select(); document.execCommand("copy"); }
+          showToast("同步码已选中复制");
+        }
+      });
+    }
+    const ap = $("applySyncBtn");
+    if (ap) {
+      ap.addEventListener("click", () => {
+        const ta = $("syncCodeArea");
+        if (ta) restoreFromSyncCode(ta.value);
+      });
+    }
+  };
 
   if (!list.length) {
-    body.innerHTML = `<div class="loading-state">生词本为空<br><br>阅读时点击任意单词即可一键收藏至此，数据私密保存在你自己的浏览器中。</div>`;
+    body.innerHTML = syncHtml + filterBar + `<div class="loading-state">${
+      state.nbFilter === "due"
+        ? "太棒了，今日艾宾浩斯待复习生词已全部清空！"
+        : "当前分组暂无生词<br><br>阅读时点击任意单词即可一键收藏至此，支持跨设备同步码备份。"
+    }</div>`;
+    bindSyncAndFilters();
     return;
   }
 
   if (state.flashcardMode) {
     const idx = state.flashcardIdx % list.length;
     const item = list[idx];
-    body.innerHTML = `
+    body.innerHTML = syncHtml + filterBar + `
       <div style="display:flex; justify-content:space-between; margin-bottom:10px; font-size:12px; color:var(--text-secondary);">
         <span>闪卡 ${idx + 1} / ${list.length}</span>
-        <span>${item.mastered ? "已掌握" : "待复习"}</span>
+        <span>${item.mastered ? "已掌握" : `艾宾浩斯第 ${(item.review_stage || 0) + 1} 轮`}</span>
       </div>
       <div class="flashcard" id="fcCard">
         <div class="fc-word">${escapeHtml(item.word)} <button class="speak-mini-btn" id="fcSpeakBtn" title="点击发音">${SPEAKER_SVG}</button></div>
@@ -1928,10 +2296,11 @@ function renderNotebook() {
       </div>
       <div style="display:flex; justify-content:space-between; gap:8px;">
         <button class="btn" id="fcPrev">上一个</button>
-        <button class="btn btn-active" id="fcMaster">${item.mastered ? "取消掌握" : "标记已掌握"}</button>
+        <button class="btn btn-active" id="fcReview">记住了 (+复习周期)</button>
         <button class="btn btn-topic" id="fcNext">下一个</button>
       </div>
     `;
+    bindSyncAndFilters();
     $("fcCard").addEventListener("click", () => {
       state.flashcardFlipped = !state.flashcardFlipped;
       renderNotebook();
@@ -1950,24 +2319,29 @@ function renderNotebook() {
       state.flashcardFlipped = false;
       renderNotebook();
     });
-    $("fcMaster").addEventListener("click", () => {
-      toggleMastered(item.word);
+    $("fcReview").addEventListener("click", () => {
+      advanceWordReview(item.word);
+      state.flashcardFlipped = false;
       renderNotebook();
     });
     return;
   }
 
-  body.innerHTML = list
+  body.innerHTML = syncHtml + filterBar + list
     .map(
-      (item) => `
+      (item) => {
+        const due = isWordDueForReview(item);
+        return `
       <div class="card" style="${item.mastered ? "opacity:0.55;" : ""}">
         <div class="v-top">
           <div>
             <span class="v-word" style="cursor:pointer;" data-nb-speak="${escapeHtml(item.word)}">${escapeHtml(item.word)}</span>
             <button class="speak-mini-btn" data-nb-speak="${escapeHtml(item.word)}" title="点击发音">${SPEAKER_SVG}</button>
             <span class="v-head-hint">${escapeHtml(item.phonetic || "")}</span>
+            ${due ? `<span class="freq-badge freq-3">待复习</span>` : ""}
           </div>
           <div style="display:flex; gap:4px;">
+            ${due ? `<button class="btn btn-xs btn-topic" data-nb-review="${escapeHtml(item.word)}">记住了</button>` : ""}
             <button class="btn btn-xs ${item.mastered ? "btn-active" : "btn-ghost"}" data-nb-master="${escapeHtml(item.word)}">
               ${item.mastered ? "已掌握" : "掌握"}
             </button>
@@ -1977,10 +2351,18 @@ function renderNotebook() {
         <div class="v-cn">${escapeHtml(item.cn || "")}</div>
         ${item.synonyms ? `<div class="v-syns">${escapeHtml(item.synonyms)}</div>` : ""}
       </div>
-    `
+    `;
+      }
     )
     .join("");
 
+  bindSyncAndFilters();
+  body.querySelectorAll("[data-nb-review]").forEach((b) => {
+    b.addEventListener("click", () => {
+      advanceWordReview(b.dataset.nbReview);
+      renderNotebook();
+    });
+  });
   body.querySelectorAll("[data-nb-master]").forEach((b) => {
     b.addEventListener("click", () => {
       toggleMastered(b.dataset.nbMaster);
@@ -2067,6 +2449,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("notebookBackdrop").addEventListener("click", (e) => {
     if (e.target === $("notebookBackdrop")) closeNotebook();
   });
+  $("toggleSyncBtn").addEventListener("click", () => {
+    state.nbSyncOpen = !state.nbSyncOpen;
+    $("toggleSyncBtn").classList.toggle("btn-active", state.nbSyncOpen);
+    renderNotebook();
+  });
   $("toggleFlashcardBtn").addEventListener("click", () => {
     state.flashcardMode = !state.flashcardMode;
     state.flashcardFlipped = false;
@@ -2074,6 +2461,64 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderNotebook();
   });
   $("exportVocabBtn").addEventListener("click", exportVocabMarkdown);
+
+  // Mobile bottom tab bar
+  document.querySelectorAll("#mobileTabbar .mob-tab").forEach((btn) => {
+    btn.addEventListener("click", () => setMobileView(btn.dataset.mobView));
+  });
+
+  // Selection floating popover buttons
+  $("selCloseBtn").addEventListener("click", hideSelectionPop);
+  $("selTranslateBtn").addEventListener("click", async () => {
+    const txt = state.selectedText;
+    if (!txt) return;
+    const box = $("selResult");
+    box.style.display = "block";
+    box.textContent = "正在翻译所选内容…";
+    try {
+      const res = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: txt }),
+      });
+      const data = await res.json();
+      box.textContent = data.zh || "暂无译文";
+    } catch {
+      box.textContent = "翻译失败，请稍后重试";
+    }
+  });
+  $("selSpeakBtn").addEventListener("click", async () => {
+    const txt = state.selectedText;
+    if (!txt) return;
+    if (txt.length <= 55) {
+      speakWord(txt);
+    } else {
+      try {
+        showToast("正在播放所选句子真人朗读…");
+        const url = await _fetchParaBlobUrl(txt, (state.audioPref && state.audioPref.voice) || "uk_f");
+        const p = _getAudioPlayer();
+        p.pause();
+        p.src = url;
+        p.play().catch(() => {});
+      } catch {
+        speakWord(txt);
+      }
+    }
+  });
+  $("selDissectBtn").addEventListener("click", () => {
+    const txt = state.selectedText;
+    if (!txt) return;
+    hideSelectionPop();
+    state.activeTab = "syntax";
+    updateTabButtons();
+    renderInspector();
+    if (window.innerWidth <= 860) setMobileView("inspector");
+    const ta = $("customSentInput");
+    if (ta) {
+      ta.value = txt;
+      runCustomSentenceAnalysis();
+    }
+  });
 
   $("closePosterBtn").addEventListener("click", () => $("sharePosterBackdrop").classList.remove("show"));
   $("downloadPosterBtn").addEventListener("click", downloadSharePoster);
@@ -2088,6 +2533,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       hideWordPopup();
+      hideSelectionPop();
       closeNotebook();
       $("sharePosterBackdrop").classList.remove("show");
     }

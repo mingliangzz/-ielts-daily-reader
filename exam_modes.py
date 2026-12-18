@@ -364,7 +364,7 @@ KAOYAN_EXTRA_CLUSTERS = [
 CET_CHINA_CULTURE_ARTICLES = [
     {
         "title": "The Twenty-Four Solar Terms: Ancient Chinese Wisdom Shaping Modern Ecological Life",
-        "url": "https://yasireading.com/cet#solar-terms",
+        "url": "https://yasireading.com/article/solar-terms",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture solar terms heritage agriculture harmony",
         "published": "四六级传统文化精选",
@@ -378,7 +378,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "From Imperial Kilns to Global Tables: How Chinese Porcelain Redefined World Aesthetics",
-        "url": "https://yasireading.com/cet#porcelain",
+        "url": "https://yasireading.com/article/porcelain",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture porcelain silk road craftsmanship heritage",
         "published": "四六级传统文化精选",
@@ -392,7 +392,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "The Art of Slowness: Chinese Tea Culture and Its Enduring Philosophy of Harmony",
-        "url": "https://yasireading.com/cet#tea-culture",
+        "url": "https://yasireading.com/article/tea-culture",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture tea ceremony harmony intangible heritage",
         "published": "四六级传统文化精选",
@@ -406,7 +406,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Poetry in Wood and Stone: The Ecological Wisdom of Classical Chinese Gardens",
-        "url": "https://yasireading.com/cet#gardens",
+        "url": "https://yasireading.com/article/gardens",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture classical gardens architecture pavilion aesthetics",
         "published": "四六级传统文化精选",
@@ -420,7 +420,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Guarding the Sands of Time: How Digital Technology Is Revitalizing Dunhuang's Ancient Murals",
-        "url": "https://yasireading.com/cet#dunhuang",
+        "url": "https://yasireading.com/article/dunhuang",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture dunhuang murals silk road heritage digital",
         "published": "四六级传统文化精选",
@@ -434,7 +434,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Ink, Brush, and Mind: Why Chinese Calligraphy Thrives in the Age of Keyboards",
-        "url": "https://yasireading.com/cet#calligraphy",
+        "url": "https://yasireading.com/article/calligraphy",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture calligraphy brushwork aesthetics heritage",
         "published": "四六级传统文化精选",
@@ -448,7 +448,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Living Threads: How Young Inheritors Are Bringing Traditional Chinese Embroidery to Global Runways",
-        "url": "https://yasireading.com/cet#embroidery",
+        "url": "https://yasireading.com/article/embroidery",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture embroidery intangible heritage craftsmanship",
         "published": "四六级传统文化精选",
@@ -462,7 +462,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Traditional Chinese Medicine in the Modern World: Bridging Ancient Holism and Clinical Science",
-        "url": "https://yasireading.com/cet#tcm",
+        "url": "https://yasireading.com/article/tcm",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture medicine acupuncture herbal harmony health",
         "published": "四六级传统文化精选",
@@ -476,7 +476,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Spring Festival on the World Stage: How Chinese New Year Customs Celebrate Family and Renewal",
-        "url": "https://yasireading.com/cet#spring-festival",
+        "url": "https://yasireading.com/article/spring-festival",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture spring festival lunar calendar reunion intangible heritage",
         "published": "四六级传统文化精选",
@@ -490,7 +490,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Peking Opera and Kunqu: The Poetic Aesthetics of Traditional Chinese Theater",
-        "url": "https://yasireading.com/cet#opera",
+        "url": "https://yasireading.com/article/opera",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture peking opera kunqu theater aesthetics heritage",
         "published": "四六级传统文化精选",
@@ -504,7 +504,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "The Dujiangyan Irrigation System: Two Millennia of Ecological Engineering Without a Dam",
-        "url": "https://yasireading.com/cet#dujiangyan",
+        "url": "https://yasireading.com/article/dujiangyan",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture dujiangyan irrigation engineering harmony agriculture",
         "published": "四六级传统文化精选",
@@ -518,7 +518,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Oracle Bones to Digital Fonts: How Chinese Characters Preserve Five Thousand Years of Civilization",
-        "url": "https://yasireading.com/cet#characters",
+        "url": "https://yasireading.com/article/characters",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture characters oracle bone calligraphy civilization heritage",
         "published": "四六级传统文化精选",
@@ -532,7 +532,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Green Resilience: The Role of Bamboo in Chinese Culture, Architecture, and Sustainable Living",
-        "url": "https://yasireading.com/cet#bamboo",
+        "url": "https://yasireading.com/article/bamboo",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture bamboo eco-friendly craftsmanship architecture harmony",
         "published": "四六级传统文化精选",
@@ -546,7 +546,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Shadow Puppetry and Paper-Cutting: Storytelling Magic in Chinese Folk Art",
-        "url": "https://yasireading.com/cet#folk-art",
+        "url": "https://yasireading.com/article/folk-art",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture folklore paper cutting shadow puppetry intangible heritage",
         "published": "四六级传统文化精选",
@@ -560,7 +560,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "Harmony in Diversity: How Ancient Confucian and Taoist Wisdom Resonates in Modern Life",
-        "url": "https://yasireading.com/cet#philosophy",
+        "url": "https://yasireading.com/article/philosophy",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture philosophy confucian taoist harmony benevolence",
         "published": "四六级传统文化精选",
@@ -574,7 +574,7 @@ CET_CHINA_CULTURE_ARTICLES = [
     },
     {
         "title": "The Rise of Guochao: How Generation Z Is Reimagining Chinese Heritage for a New Era",
-        "url": "https://yasireading.com/cet#guochao",
+        "url": "https://yasireading.com/article/guochao",
         "source": "YasiReading · 传统文化精选",
         "hint": "cn_culture chinese traditional culture guochao museum aesthetics heritage youth innovation",
         "published": "四六级传统文化精选",
