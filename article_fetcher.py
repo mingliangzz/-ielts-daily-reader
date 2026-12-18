@@ -366,9 +366,9 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None, mod
     # On Linux cloud servers (Render), keep workers modest (4) so 512MB free tier stays fast & calm!
     pool_workers = 4 if os.name != "nt" else 2
 
-    # For CET-4/6, guarantee 4 high-quality Chinese Traditional Culture essays blended with live China/global feeds!
-    preseeded = _build_curated_cet_culture_articles(exclude_urls, count=4) if m == "cet" else []
-    live_target = max(4, target_count - len(preseeded))
+    # For CET-4/6, guarantee >=70% (7+ out of 10!) Chinese Traditional Culture / China-story passages!
+    preseeded = _build_curated_cet_culture_articles(exclude_urls, count=7) if m == "cet" else []
+    live_target = max(3, target_count - len(preseeded))
 
     # 1. Fetch diverse RSS feeds for this exam mode
     t_start = time.time()
@@ -509,7 +509,7 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None, mod
             break
         tid = a["topic"]["id"]
         src = a["source"].split("·")[0].strip()
-        if (used_topics.get(tid, 0) == 0 or (m == "cet" and tid == "cn_culture" and used_topics.get(tid, 0) < 6)) and used_sources.get(src, 0) < 3:
+        if (used_topics.get(tid, 0) == 0 or (m == "cet" and tid == "cn_culture" and used_topics.get(tid, 0) < 8)) and used_sources.get(src, 0) < 3:
             selected.append(a)
             used_topics[tid] = used_topics.get(tid, 0) + 1
             used_sources[src] = used_sources.get(src, 0) + 1
@@ -521,7 +521,7 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None, mod
         if a["id"] in selected_ids:
             continue
         tid = a["topic"]["id"]
-        if used_topics.get(tid, 0) < 2 or (m == "cet" and tid == "cn_culture" and used_topics.get(tid, 0) < 6):
+        if used_topics.get(tid, 0) < 2 or (m == "cet" and tid == "cn_culture" and used_topics.get(tid, 0) < 8):
             selected.append(a)
             selected_ids.add(a["id"])
             used_topics[tid] = used_topics.get(tid, 0) + 1
@@ -534,18 +534,17 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None, mod
         selected.append(a)
         selected_ids.add(a["id"])
 
-    # For CET mode, interleave Chinese Traditional Culture & international articles nicely (put 2 culture articles at top!)
+    # For CET mode, keep Chinese Traditional Culture prominent (>=70% share, opening with 3 culture essays then interleaved!)
     if m == "cet":
         cn_list = [a for a in selected if a["topic"]["id"] == "cn_culture"]
         other_list = [a for a in selected if a["topic"]["id"] != "cn_culture"]
         ordered = []
         ci, oi = 0, 0
         while len(ordered) < len(selected):
-            if ci < len(cn_list):
-                ordered.append(cn_list[ci]); ci += 1
-            if ci < len(cn_list) and len(ordered) == 1:
-                ordered.append(cn_list[ci]); ci += 1
-            if oi < len(other_list):
+            for _ in range(2):
+                if ci < len(cn_list) and len(ordered) < len(selected):
+                    ordered.append(cn_list[ci]); ci += 1
+            if oi < len(other_list) and len(ordered) < len(selected):
                 ordered.append(other_list[oi]); oi += 1
         selected = ordered
 

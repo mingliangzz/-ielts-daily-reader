@@ -6,6 +6,9 @@ const LS_THEME = "ielts_daily_theme_v3";
 const LS_AUTOSPEAK = "ielts_daily_autospeak_v1";
 const LS_MODE = "ielts_daily_mode_v1";
 const LS_BATCHES = "ielts_daily_user_batches_v1";
+const LS_WORD_GOAL = "ielts_daily_word_goal_v1";
+const LS_META = "ielts_daily_meta_v1";
+const LS_AUDIO_PREF = "ielts_daily_audio_pref_v1";
 
 function _getUserBatch(mode) {
   const map = loadLocal(LS_BATCHES, {});
@@ -215,6 +218,9 @@ const state = {
   lexicon: {},
   readArticles: loadLocal(LS_READ, {}),
   savedVocab: loadLocal(LS_VOCAB, {}),
+  wordGoal: Number(loadLocal(LS_WORD_GOAL, 5000)) || 5000,
+  meta: loadLocal(LS_META, { audio_finished: 0, unlocked_badges: [] }),
+  audioPref: loadLocal(LS_AUDIO_PREF, { voice: "uk_f", rate: 1.0 }),
   autoSpeak: loadLocal(LS_AUTOSPEAK, true),
   highlightOn: true,
   focusMode: false,
@@ -314,6 +320,7 @@ function updateModeSwitcherUI() {
 async function switchExamMode(mode) {
   if (!["ielts_a", "ielts_g", "cet", "kaoyan"].includes(mode)) return;
   if (mode === state.activeMode && state.articles.length > 0) return;
+  stopFullArticleAudio(true);
   state.activeMode = mode;
   try { localStorage.setItem(LS_MODE, mode); } catch {}
   updateModeSwitcherUI();
@@ -420,15 +427,538 @@ function applyDailyPayload(data) {
 }
 
 function updateTopStats() {
+  const m = computeReadingMetrics();
   const doneToday = state.articles.filter((a) => !!state.readArticles[a.id]).length;
   $("todayDone").textContent = doneToday;
-  const wpms = Object.values(state.readArticles)
-    .map((r) => r.wpm)
-    .filter((v) => v && v > 40);
-  $("avgWpm").textContent = wpms.length
-    ? Math.round(wpms.reduce((a, b) => a + b, 0) / wpms.length)
-    : "--";
-  $("savedCount").textContent = Object.keys(state.savedVocab).length;
+  const twEl = $("totalWordsTop");
+  if (twEl) twEl.textContent = m.totalWords.toLocaleString();
+  $("avgWpm").textContent = m.avgWpm || "--";
+  $("savedCount").textContent = m.savedCount;
+}
+
+// ===== READING METRICS, WORD GOALS, ACHIEVEMENT BADGES & SHARE POSTER =====
+function computeReadingMetrics() {
+  const recs = Object.values(state.readArticles || {});
+  const today = state.beijingDate || getBeijingParts().dateStr;
+  let totalWords = 0;
+  let todayWords = 0;
+  let todayCount = 0;
+  let maxWpm = 0;
+  let cnCultureCount = 0;
+  const wpms = [];
+  const datesSet = new Set();
+
+  recs.forEach((r) => {
+    const wc = Number(r.word_count) || 620;
+    totalWords += wc;
+    if (r.date) datesSet.add(r.date);
+    if (r.date === today) {
+      todayWords += wc;
+      todayCount += 1;
+    }
+    if (r.wpm && r.wpm > 40) {
+      wpms.push(r.wpm);
+      if (r.wpm > maxWpm) maxWpm = r.wpm;
+    }
+    if (r.topic_id === "cn_culture" || (r.topic && r.topic.includes("中国传统文化"))) {
+      cnCultureCount += 1;
+    }
+  });
+
+  // Compute consecutive Beijing-day streak ending today (or yesterday)
+  const sortedDates = Array.from(datesSet).sort().reverse();
+  let streakDays = 0;
+  if (sortedDates.length) {
+    const toDayNum = (ds) => Math.floor(Date.parse(ds + "T00:00:00Z") / 86400000);
+    const todayNum = toDayNum(today);
+    const firstNum = toDayNum(sortedDates[0]);
+    if (todayNum - firstNum <= 1) {
+      streakDays = 1;
+      let prev = firstNum;
+      for (let i = 1; i < sortedDates.length; i++) {
+        const cur = toDayNum(sortedDates[i]);
+        if (prev - cur === 1) {
+          streakDays += 1;
+          prev = cur;
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  const avgWpm = wpms.length ? Math.round(wpms.reduce((a, b) => a + b, 0) / wpms.length) : 0;
+  const savedCount = Object.keys(state.savedVocab || {}).length;
+  const audioFinished = Number((state.meta && state.meta.audio_finished) || 0);
+  const wordGoal = Math.max(500, Number(state.wordGoal) || 5000);
+  const goalPct = Math.min(100, Math.round((totalWords / wordGoal) * 100));
+
+  return {
+    totalArticles: recs.length,
+    totalWords,
+    todayWords,
+    todayCount,
+    streakDays,
+    avgWpm,
+    maxWpm,
+    savedCount,
+    audioFinished,
+    cnCultureCount,
+    wordGoal,
+    goalPct,
+    today,
+  };
+}
+
+const BADGE_SVG = {
+  flag: `<svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>`,
+  target: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
+  book: `<svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+  zap: `<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  award: `<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>`,
+  headphones: `<svg viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>`,
+  compass: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>`,
+  layers: `<svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+};
+
+function computeBadges(m) {
+  const defs = [
+    { id: "first_read", name: "初露锋芒", desc: "完成第 1 篇打卡", progress: `${Math.min(m.totalArticles, 1)}/1 篇`, ok: m.totalArticles >= 1, icon: "flag", grad: "linear-gradient(135deg,#2563EB,#06B6D4)" },
+    { id: "word_goal", name: "目标达成", desc: `达成 ${m.wordGoal.toLocaleString()} 词目标`, progress: `${m.goalPct}%`, ok: m.totalWords >= m.wordGoal, icon: "target", grad: "linear-gradient(135deg,#059669,#14B8A6)" },
+    { id: "w_1k", name: "千词启程", desc: "累计精读 1,000 词", progress: `${Math.min(m.totalWords, 1000).toLocaleString()}/1千`, ok: m.totalWords >= 1000, icon: "book", grad: "linear-gradient(135deg,#0284C7,#38BDF8)" },
+    { id: "w_5k", name: "五千词行者", desc: "累计精读 5,000 词", progress: `${Math.min(m.totalWords, 5000).toLocaleString()}/5千`, ok: m.totalWords >= 5000, icon: "layers", grad: "linear-gradient(135deg,#4F46E5,#06B6D4)" },
+    { id: "w_10k", name: "万词破局", desc: "累计精读 10,000 词", progress: `${Math.min(m.totalWords, 10000).toLocaleString()}/1万`, ok: m.totalWords >= 10000, icon: "award", grad: "linear-gradient(135deg,#7C3AED,#2563EB)" },
+    { id: "w_30k", name: "三万词宗师", desc: "累计精读 30,000 词", progress: `${Math.min(m.totalWords, 30000).toLocaleString()}/3万`, ok: m.totalWords >= 30000, icon: "award", grad: "linear-gradient(135deg,#D97706,#F59E0B)" },
+    { id: "daily_3", name: "日读三篇", desc: "单日完成 3 篇精读", progress: `${Math.min(m.todayCount, 3)}/3 篇`, ok: m.todayCount >= 3, icon: "zap", grad: "linear-gradient(135deg,#0D9488,#0EA5E9)" },
+    { id: "streak_3", name: "连签三星", desc: "连续打卡 3 天", progress: `${Math.min(m.streakDays, 3)}/3 天`, ok: m.streakDays >= 3, icon: "compass", grad: "linear-gradient(135deg,#1D4ED8,#4F46E5)" },
+    { id: "streak_7", name: "七日自律", desc: "连续打卡 7 天", progress: `${Math.min(m.streakDays, 7)}/7 天`, ok: m.streakDays >= 7, icon: "award", grad: "linear-gradient(135deg,#047857,#10B981)" },
+    { id: "speed_200", name: "极速扫读", desc: "单篇突破 200 WPM", progress: `${Math.min(m.maxWpm, 200)}/200`, ok: m.maxWpm >= 200, icon: "zap", grad: "linear-gradient(135deg,#6366F1,#06B6D4)" },
+    { id: "audio_1", name: "磨耳朵达人", desc: "听完 1 篇全文朗读", progress: `${Math.min(m.audioFinished, 1)}/1 篇`, ok: m.audioFinished >= 1, icon: "headphones", grad: "linear-gradient(135deg,#0891B2,#2563EB)" },
+    { id: "cn_culture_3", name: "文化使者", desc: "精读 3 篇传统文化", progress: `${Math.min(m.cnCultureCount, 3)}/3 篇`, ok: m.cnCultureCount >= 3, icon: "book", grad: "linear-gradient(135deg,#0F766E,#22C55E)" },
+  ];
+  return defs;
+}
+
+function checkAndCelebrateNewBadges() {
+  const m = computeReadingMetrics();
+  const badges = computeBadges(m);
+  if (!state.meta) state.meta = { audio_finished: 0, unlocked_badges: [] };
+  const prev = new Set(state.meta.unlocked_badges || []);
+  const newly = badges.filter((b) => b.ok && !prev.has(b.id));
+  if (newly.length) {
+    newly.forEach((b) => prev.add(b.id));
+    state.meta.unlocked_badges = Array.from(prev);
+    saveLocal(LS_META, state.meta);
+    const names = newly.map((b) => `「${b.name}」`).join("、");
+    setTimeout(() => {
+      showToast(`解锁新成就徽章：${names}！去「战绩」可生成打卡图`);
+    }, 800);
+  }
+}
+
+// ===== FULL-ARTICLE FREE NEURAL AUDIO READER (磨耳朵) =====
+const fullAudio = {
+  playing: false,
+  paused: false,
+  paraIdx: -1,
+  articleId: null,
+  runToken: 0,
+  player: new Audio(),
+  blobCache: new Map(), // `${voice}:${textKey}` -> objectURL
+};
+
+function _audioCacheKey(voice, text) {
+  return `${voice}:${text.slice(0, 80)}:${text.length}`;
+}
+
+async function _fetchParaBlobUrl(text, voice) {
+  const key = _audioCacheKey(voice, text);
+  if (fullAudio.blobCache.has(key)) return fullAudio.blobCache.get(key);
+  const res = await fetch("/api/tts-para", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice }),
+  });
+  if (!res.ok) throw new Error("TTS HTTP " + res.status);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  if (fullAudio.blobCache.size > 30) {
+    const firstKey = fullAudio.blobCache.keys().next().value;
+    try { URL.revokeObjectURL(fullAudio.blobCache.get(firstKey)); } catch {}
+    fullAudio.blobCache.delete(firstKey);
+  }
+  fullAudio.blobCache.set(key, url);
+  return url;
+}
+
+function _updateAudioBarUI(statusText = "") {
+  const playBtn = $("fullAudioPlayBtn");
+  const stopBtn = $("fullAudioStopBtn");
+  const statusEl = $("fullAudioStatus");
+  if (playBtn) {
+    if (fullAudio.playing && !fullAudio.paused) {
+      playBtn.innerHTML = `<span>⏸ 暂停朗读</span>`;
+      playBtn.className = "btn btn-xs btn-active";
+    } else if (fullAudio.playing && fullAudio.paused) {
+      playBtn.innerHTML = `<span>▶ 继续朗读</span>`;
+      playBtn.className = "btn btn-xs btn-topic";
+    } else {
+      playBtn.innerHTML = `<span>🎧 全文朗读</span>`;
+      playBtn.className = "btn btn-xs btn-topic";
+    }
+  }
+  if (stopBtn) stopBtn.style.display = fullAudio.playing ? "inline-flex" : "none";
+  if (statusEl && statusText) statusEl.textContent = statusText;
+}
+
+function _highlightSpeakingPara(idx) {
+  document.querySelectorAll(".para-wrap.is-speaking").forEach((el) => el.classList.remove("is-speaking"));
+  if (idx >= 0) {
+    const target = document.querySelector(`.para-wrap[data-pidx="${idx}"]`);
+    if (target) {
+      target.classList.add("is-speaking");
+      target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+}
+
+function stopFullArticleAudio(silent = false) {
+  fullAudio.runToken += 1;
+  fullAudio.playing = false;
+  fullAudio.paused = false;
+  fullAudio.paraIdx = -1;
+  try {
+    fullAudio.player.pause();
+    fullAudio.player.onended = null;
+    fullAudio.player.onerror = null;
+  } catch {}
+  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch {}
+  _highlightSpeakingPara(-1);
+  if (!silent) _updateAudioBarUI("免费真人神经网络朗读 · 支持英/美音与倍速磨耳朵");
+}
+
+function toggleFullArticleAudio() {
+  if (fullAudio.playing && !fullAudio.paused) {
+    fullAudio.paused = true;
+    try { fullAudio.player.pause(); } catch {}
+    _updateAudioBarUI(`已暂停 · 第 ${fullAudio.paraIdx + 1} 段`);
+    return;
+  }
+  if (fullAudio.playing && fullAudio.paused) {
+    fullAudio.paused = false;
+    try {
+      fullAudio.player.playbackRate = state.audioPref.rate || 1.0;
+      fullAudio.player.play().catch(() => {});
+    } catch {}
+    const art = getDisplayArticle();
+    const total = art ? art.paragraphs.length : 0;
+    _updateAudioBarUI(`正在朗读第 ${fullAudio.paraIdx + 1} / ${total} 段…`);
+    return;
+  }
+  playArticleFromParagraph(0);
+}
+
+async function playArticleFromParagraph(startIdx = 0) {
+  const art = getDisplayArticle();
+  if (!art || !art.paragraphs || !art.paragraphs.length) return;
+  stopFullArticleAudio(true);
+
+  const token = ++fullAudio.runToken;
+  fullAudio.playing = true;
+  fullAudio.paused = false;
+  fullAudio.articleId = art.id;
+  const total = art.paragraphs.length;
+  const voice = (state.audioPref && state.audioPref.voice) || "uk_f";
+
+  const playOne = async (idx) => {
+    if (token !== fullAudio.runToken) return;
+    if (idx >= total) {
+      stopFullArticleAudio(true);
+      _updateAudioBarUI("全文朗读已完成 · 磨耳朵 +1");
+      if (!state.meta) state.meta = { audio_finished: 0, unlocked_badges: [] };
+      state.meta.audio_finished = (state.meta.audio_finished || 0) + 1;
+      saveLocal(LS_META, state.meta);
+      checkAndCelebrateNewBadges();
+      if (state.activeTab === "stats") renderInspector();
+      showToast("全文真人朗读已完成！");
+      return;
+    }
+
+    fullAudio.paraIdx = idx;
+    _highlightSpeakingPara(idx);
+    _updateAudioBarUI(`正在加载第 ${idx + 1} / ${total} 段真人音频…`);
+
+    const rawText = (idx === 0 ? `${art.title}. ` : "") + art.paragraphs[idx].raw;
+    try {
+      const url = await _fetchParaBlobUrl(rawText, voice);
+      if (token !== fullAudio.runToken) return;
+
+      // Prefetch next paragraph silently in background for seamless zero-gap playback!
+      if (idx + 1 < total) {
+        _fetchParaBlobUrl(art.paragraphs[idx + 1].raw, voice).catch(() => {});
+      }
+
+      const p = fullAudio.player;
+      p.src = url;
+      p.playbackRate = Number(state.audioPref.rate) || 1.0;
+      p.onended = () => {
+        if (token === fullAudio.runToken) playOne(idx + 1);
+      };
+      p.onerror = () => {
+        if (token === fullAudio.runToken) playOne(idx + 1);
+      };
+      _updateAudioBarUI(`正在朗读第 ${idx + 1} / ${total} 段 · ${p.playbackRate}x`);
+      await p.play();
+    } catch {
+      if (token !== fullAudio.runToken) return;
+      // Graceful fallback to browser speech synthesis if offline
+      if ("speechSynthesis" in window) {
+        _updateAudioBarUI(`使用本机语音朗读第 ${idx + 1} / ${total} 段…`);
+        const u = new SpeechSynthesisUtterance(rawText);
+        u.lang = voice === "us_f" ? "en-US" : "en-GB";
+        u.rate = Number(state.audioPref.rate) || 1.0;
+        u.onend = () => { if (token === fullAudio.runToken) playOne(idx + 1); };
+        window.speechSynthesis.speak(u);
+      } else {
+        stopFullArticleAudio();
+        showToast("当前网络暂无法加载音频，请稍后重试");
+      }
+    }
+  };
+
+  playOne(startIdx);
+}
+
+// ===== CANVAS CHECK-IN SHARE POSTER GENERATOR (3:4 HD PNG) =====
+function _drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+async function openSharePosterModal() {
+  const modal = $("sharePosterBackdrop");
+  const canvas = $("sharePosterCanvas");
+  const preview = $("sharePosterPreview");
+  if (!modal || !canvas || !preview) return;
+
+  const ctx = canvas.getContext("2d");
+  const W = 900, H = 1200;
+  const m = computeReadingMetrics();
+  const badges = computeBadges(m);
+  const unlocked = badges.filter((b) => b.ok);
+
+  // 1. Vivid luminous zero-red Apple gradient backdrop
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "#EEF2FF");
+  bg.addColorStop(0.45, "#F8FAFC");
+  bg.addColorStop(0.78, "#E0F2FE");
+  bg.addColorStop(1, "#ECFDF5");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Soft ambient orbs
+  const orb1 = ctx.createRadialGradient(800, 120, 20, 800, 120, 340);
+  orb1.addColorStop(0, "rgba(56,189,248,0.28)");
+  orb1.addColorStop(1, "rgba(56,189,248,0)");
+  ctx.fillStyle = orb1;
+  ctx.fillRect(0, 0, W, H);
+
+  const orb2 = ctx.createRadialGradient(120, 1080, 20, 120, 1080, 340);
+  orb2.addColorStop(0, "rgba(99,102,241,0.22)");
+  orb2.addColorStop(1, "rgba(99,102,241,0)");
+  ctx.fillStyle = orb2;
+  ctx.fillRect(0, 0, W, H);
+
+  // 2. Top Brand Header with Reading Lamp Icon
+  let logoImg = null;
+  try {
+    logoImg = await new Promise((resolve) => {
+      const im = new Image();
+      im.crossOrigin = "anonymous";
+      im.onload = () => resolve(im);
+      im.onerror = () => resolve(null);
+      im.src = "/static/brand-icon.png";
+    });
+  } catch {}
+
+  if (logoImg) {
+    ctx.save();
+    _drawRoundedRect(ctx, 64, 56, 62, 62, 16);
+    ctx.clip();
+    ctx.drawImage(logoImg, 64, 56, 62, 62);
+    ctx.restore();
+  }
+  ctx.fillStyle = "#0F172A";
+  ctx.font = '800 32px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("YasiReading", 142, 86);
+  ctx.fillStyle = "#475569";
+  ctx.font = '600 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("每日英文外刊精读打卡记录", 142, 114);
+
+  // Date pill top-right
+  _drawRoundedRect(ctx, 648, 64, 188, 46, 23);
+  ctx.fillStyle = "#0F172A";
+  ctx.fill();
+  ctx.fillStyle = "#E0F2FE";
+  ctx.font = '700 20px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = "center";
+  ctx.fillText(m.today, 742, 94);
+  ctx.textAlign = "left";
+
+  // 3. Hero Word-Count & Goal Card (Sapphire -> Cyan gradient)
+  _drawRoundedRect(ctx, 64, 152, 772, 326, 30);
+  const heroG = ctx.createLinearGradient(64, 152, 836, 478);
+  heroG.addColorStop(0, "#1D4ED8");
+  heroG.addColorStop(0.52, "#2563EB");
+  heroG.addColorStop(1, "#06B6D4");
+  ctx.fillStyle = heroG;
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255,255,255,0.86)";
+  ctx.font = '700 22px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("累计精读英文总字数", 106, 212);
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = '900 84px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(m.totalWords.toLocaleString(), 104, 308);
+  const wWidth = ctx.measureText(m.totalWords.toLocaleString()).width;
+  ctx.font = '700 28px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillStyle = "#BAE6FD";
+  ctx.fillText("词", 118 + wWidth, 304);
+
+  // Goal progress bar inside hero card
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = '600 21px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`阅读目标：${m.wordGoal.toLocaleString()} 词`, 106, 366);
+  ctx.textAlign = "right";
+  ctx.fillText(`${m.goalPct}%${m.totalWords >= m.wordGoal ? " · 已达成" : ""}`, 794, 366);
+  ctx.textAlign = "left";
+
+  _drawRoundedRect(ctx, 106, 386, 688, 22, 11);
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.fill();
+  const fillW = Math.max(22, Math.round(688 * (m.goalPct / 100)));
+  _drawRoundedRect(ctx, 106, 386, fillW, 22, 11);
+  const barG = ctx.createLinearGradient(106, 386, 794, 386);
+  barG.addColorStop(0, "#FFFFFF");
+  barG.addColorStop(1, "#67E8F9");
+  ctx.fillStyle = barG;
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.font = '500 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`今日精读 ${m.todayWords.toLocaleString()} 词 · 连续坚持 ${m.streakDays} 天`, 106, 446);
+
+  // 4. Four Crisp KPI Glass Tiles
+  const kpis = [
+    { val: `${m.totalArticles}`, lbl: "累计精读篇数", col: "#1D4ED8" },
+    { val: m.avgWpm ? `${m.avgWpm}` : "--", lbl: "平均语速 WPM", col: "#0D9488" },
+    { val: `${m.savedCount}`, lbl: "生词本积累", col: "#4F46E5" },
+    { val: `${unlocked.length}/${badges.length}`, lbl: "已解锁徽章", col: "#0284C7" },
+  ];
+  kpis.forEach((k, i) => {
+    const x = 64 + i * 198;
+    _drawRoundedRect(ctx, x, 506, 178, 134, 22);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(15,23,42,0.08)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = k.col;
+    ctx.font = '900 42px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(k.val, x + 89, 574);
+    ctx.fillStyle = "#475569";
+    ctx.font = '600 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(k.lbl, x + 89, 614);
+  });
+  ctx.textAlign = "left";
+
+  // 5. Achievement Badges Showcase Box
+  _drawRoundedRect(ctx, 64, 668, 772, 344, 28);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(15,23,42,0.08)";
+  ctx.stroke();
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = '800 24px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`成就徽章收藏（${unlocked.length} / ${badges.length}）`, 102, 718);
+
+  const showBadges = (unlocked.length ? unlocked : badges).slice(0, 6);
+  const pillColors = ["#2563EB", "#059669", "#0284C7", "#4F46E5", "#0D9488", "#D97706"];
+  showBadges.forEach((b, i) => {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    const bx = 102 + col * 238;
+    const by = 746 + row * 124;
+    _drawRoundedRect(ctx, bx, by, 220, 104, 18);
+    ctx.fillStyle = b.ok ? "#F8FAFC" : "#F1F5F9";
+    ctx.fill();
+    ctx.strokeStyle = b.ok ? pillColors[i % pillColors.length] : "rgba(15,23,42,0.08)";
+    ctx.lineWidth = b.ok ? 2 : 1;
+    ctx.stroke();
+
+    _drawRoundedRect(ctx, bx + 16, by + 24, 52, 52, 14);
+    ctx.fillStyle = b.ok ? pillColors[i % pillColors.length] : "#94A3B8";
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.textAlign = "center";
+    ctx.font = '900 24px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(b.ok ? "★" : "○", bx + 42, by + 59);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = b.ok ? "#0F172A" : "#64748B";
+    ctx.font = '800 20px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(b.name, bx + 80, by + 48);
+    ctx.fillStyle = "#64748B";
+    ctx.font = '600 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(b.ok ? "已解锁" : b.progress, bx + 80, by + 76);
+  });
+
+  // 6. Footer CTA Banner
+  _drawRoundedRect(ctx, 64, 1042, 772, 104, 24);
+  const footG = ctx.createLinearGradient(64, 1042, 836, 1146);
+  footG.addColorStop(0, "#0F172A");
+  footG.addColorStop(1, "#1E3A8A");
+  ctx.fillStyle = footG;
+  ctx.fill();
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = '900 30px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("yasireading.com", 104, 1094);
+  ctx.fillStyle = "#BAE6FD";
+  ctx.font = '600 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("免费外刊精读 · 雅思A/G · 四六级传统文化 · 考研熟词僻义", 104, 1126);
+
+  _drawRoundedRect(ctx, 668, 1068, 134, 52, 26);
+  ctx.fillStyle = "#38BDF8";
+  ctx.fill();
+  ctx.fillStyle = "#0F172A";
+  ctx.textAlign = "center";
+  ctx.font = '800 19px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("一起打卡", 735, 1101);
+  ctx.textAlign = "left";
+
+  const dataUrl = canvas.toDataURL("image/png");
+  preview.src = dataUrl;
+  modal.classList.add("show");
+}
+
+function downloadSharePoster() {
+  const preview = $("sharePosterPreview");
+  if (!preview || !preview.src) return;
+  const a = document.createElement("a");
+  a.href = preview.src;
+  a.download = `YasiReading_打卡成就_${state.beijingDate || "today"}.png`;
+  a.click();
+  showToast("高清打卡分享图已保存，快去小红书/朋友圈打卡吧！");
 }
 
 // ===== LEFT SIDEBAR =====
@@ -559,6 +1089,9 @@ function finishReadingArticle() {
   state.readArticles[art.id] = {
     title: art.title,
     topic: art.topic.name,
+    topic_id: art.topic.id,
+    mode: state.activeMode,
+    word_count: art.word_count || 600,
     wpm,
     seconds: state.timerSeconds,
     date: state.beijingDate,
@@ -566,10 +1099,11 @@ function finishReadingArticle() {
   saveLocal(LS_READ, state.readArticles);
   updateTopStats();
   renderArticleList();
+  checkAndCelebrateNewBadges();
   if (state.activeTab === "stats") renderInspector();
   const finishBtn = $("finishArticleBtn");
   if (finishBtn) finishBtn.textContent = wpm ? `已读 · ${wpm} WPM` : "已读";
-  showToast(bandMsg);
+  showToast(`${bandMsg}（+${art.word_count} 词）`);
 }
 
 // ===== READER CANVAS =====
@@ -656,6 +1190,7 @@ function renderParagraphHTML(paraObj, idx) {
     <div class="para-wrap" data-pidx="${idx}">
       <p class="para-text">${htmlParts.join("")}</p>
       <div class="para-actions">
+        <button class="para-icon-btn" data-audio-para="${idx}" title="从本段开始真人朗读磨耳朵">听</button>
         <button class="para-icon-btn" data-translate-para="${idx}" title="查看本段中文译文">译</button>
         <button class="para-icon-btn" data-dissect-para="${idx}" title="拆解本段长难句">析</button>
       </div>
@@ -665,6 +1200,7 @@ function renderParagraphHTML(paraObj, idx) {
 }
 
 function selectArticle(aid) {
+  stopFullArticleAudio(true);
   state.activeArticleId = aid;
   state.activeLevel = "original";
   resetTimer();
@@ -737,6 +1273,27 @@ function renderReaderView() {
       </span>
     </div>
 
+    <div class="audio-bar">
+      <div class="audio-left">
+        <button class="btn btn-xs btn-topic" id="fullAudioPlayBtn">🎧 全文朗读</button>
+        <button class="btn btn-xs btn-ghost" id="fullAudioStopBtn" style="display:none;">停止</button>
+        <span class="audio-status" id="fullAudioStatus">免费真人神经网络朗读 · 支持英/美音与倍速磨耳朵</span>
+      </div>
+      <div class="audio-right">
+        <select class="audio-select" id="audioVoiceSelect" title="切换朗读主播口音">
+          <option value="uk_f" ${state.audioPref.voice === "uk_f" ? "selected" : ""}>英音女声 Sonia</option>
+          <option value="uk_m" ${state.audioPref.voice === "uk_m" ? "selected" : ""}>英音男声 Ryan</option>
+          <option value="us_f" ${state.audioPref.voice === "us_f" ? "selected" : ""}>美音女声 Aria</option>
+        </select>
+        <select class="audio-select" id="audioRateSelect" title="切换朗读语速">
+          <option value="0.85" ${Number(state.audioPref.rate) === 0.85 ? "selected" : ""}>0.85x 慢速</option>
+          <option value="1" ${Number(state.audioPref.rate) === 1 ? "selected" : ""}>1.0x 正常</option>
+          <option value="1.2" ${Number(state.audioPref.rate) === 1.2 ? "selected" : ""}>1.2x 提速</option>
+          <option value="1.4" ${Number(state.audioPref.rate) === 1.4 ? "selected" : ""}>1.4x 扫听</option>
+        </select>
+      </div>
+    </div>
+
     <div class="article-sheet">
       <article class="article-body ${state.highlightOn ? "hl-on" : ""}" id="articleBody" style="font-size:${state.fontSize}px;">
         ${art.paragraphs.map((p, idx) => renderParagraphHTML(p, idx)).join("")}
@@ -807,10 +1364,31 @@ function renderReaderView() {
     $("articleBody").style.fontSize = state.fontSize + "px";
   });
   document.querySelectorAll("[data-diff-level]").forEach((btn) => {
-    btn.addEventListener("click", () => switchArticleDifficulty(btn.dataset.diffLevel));
+    btn.addEventListener("click", () => {
+      stopFullArticleAudio(true);
+      switchArticleDifficulty(btn.dataset.diffLevel);
+    });
+  });
+
+  $("fullAudioPlayBtn").addEventListener("click", toggleFullArticleAudio);
+  $("fullAudioStopBtn").addEventListener("click", () => stopFullArticleAudio(false));
+  $("audioVoiceSelect").addEventListener("change", (e) => {
+    state.audioPref.voice = e.target.value;
+    saveLocal(LS_AUDIO_PREF, state.audioPref);
+    if (fullAudio.playing) playArticleFromParagraph(Math.max(0, fullAudio.paraIdx));
+  });
+  $("audioRateSelect").addEventListener("change", (e) => {
+    state.audioPref.rate = Number(e.target.value) || 1.0;
+    saveLocal(LS_AUDIO_PREF, state.audioPref);
+    try { fullAudio.player.playbackRate = state.audioPref.rate; } catch {}
   });
 
   $("articleBody").addEventListener("click", (ev) => {
+    const aBtn = ev.target.closest("[data-audio-para]");
+    if (aBtn) {
+      playArticleFromParagraph(Number(aBtn.dataset.audioPara));
+      return;
+    }
     const tBtn = ev.target.closest("[data-translate-para]");
     if (tBtn) {
       toggleParagraphTranslate(Number(tBtn.dataset.translatePara), art);
@@ -1108,20 +1686,71 @@ function renderInspector() {
   }
 
   if (state.activeTab === "stats") {
+    const m = computeReadingMetrics();
+    const badges = computeBadges(m);
+    const unlockedCnt = badges.filter((b) => b.ok).length;
     const doneList = Object.values(state.readArticles).reverse();
     const doneToday = state.articles.filter((a) => !!state.readArticles[a.id]).length;
     const pct = Math.round((doneToday / Math.max(state.articles.length, 1)) * 100);
     box.innerHTML = `
       <div class="card stats-hero-card">
-        <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px;">
-          <span style="font-size:14.5px; font-weight:700;">今日精读进度</span>
-          <span style="font-size:13px; font-weight:700;">${doneToday} / 10 篇</span>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <span style="font-size:14.5px; font-weight:700;">阅读数据总览</span>
+          <button class="btn btn-xs" id="openSharePosterBtn" style="background:rgba(255,255,255,0.22); color:#fff; border:1px solid rgba(255,255,255,0.35);">生成打卡图</button>
         </div>
-        <div style="height:8px; background:rgba(255,255,255,0.22); border-radius:99px; overflow:hidden; margin-bottom:10px;">
+        <div class="stats-kpi-grid">
+          <div class="stats-kpi"><strong>${m.totalWords.toLocaleString()}</strong><span>累计阅读词数</span></div>
+          <div class="stats-kpi"><strong>${m.todayWords.toLocaleString()}</strong><span>今日阅读词数</span></div>
+          <div class="stats-kpi"><strong>${m.streakDays} 天</strong><span>连续打卡</span></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:5px; color:rgba(255,255,255,0.9);">
+          <span>今日精选进度</span><span>${doneToday} / 10 篇</span>
+        </div>
+        <div style="height:7px; background:rgba(255,255,255,0.22); border-radius:99px; overflow:hidden; margin-bottom:8px;">
           <div style="width:${pct}%; height:100%; background:#FFFFFF; border-radius:99px;"></div>
         </div>
-        <div style="font-size:11.5px; color:rgba(255,255,255,0.86);">
-          最近刷新（北京时间）：${escapeHtml(state.refreshedAt)} · 个人数据仅存本机浏览器
+        <div style="font-size:11px; color:rgba(255,255,255,0.82);">
+          最近刷新：${escapeHtml(state.refreshedAt)} · 个人数据仅存本机
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline;">
+          <span style="font-size:13px; font-weight:700; color:var(--text);">阅读字数目标</span>
+          <span style="font-size:12px; font-weight:700; color:var(--topic-accent);">${m.totalWords.toLocaleString()} / ${m.wordGoal.toLocaleString()} 词 (${m.goalPct}%)</span>
+        </div>
+        <div style="height:8px; background:var(--well); border-radius:99px; overflow:hidden; margin:8px 0;">
+          <div style="width:${m.goalPct}%; height:100%; background:var(--topic-grad); border-radius:99px; transition:width 0.3s ease;"></div>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-secondary);">
+          ${m.totalWords >= m.wordGoal ? "已达成当前阅读字数目标，解锁「目标达成」徽章！可设定更高目标继续挑战。" : `距离达成目标解锁「目标达成」徽章还差 <strong>${(m.wordGoal - m.totalWords).toLocaleString()}</strong> 词`}
+        </div>
+        <div class="goal-presets">
+          ${[3000, 5000, 10000, 30000].map((g) => `<button class="goal-chip ${m.wordGoal === g ? "active" : ""}" data-goal-preset="${g}">${g >= 10000 ? g / 10000 + "万词" : g / 1000 + "千词"}</button>`).join("")}
+        </div>
+        <div class="goal-custom-row">
+          <input id="customGoalInput" class="goal-input" type="number" min="500" step="500" placeholder="自定义字数目标（如 8000）" value="${m.wordGoal}" />
+          <button class="btn btn-xs btn-topic" id="saveGoalBtn">设定</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline;">
+          <span style="font-size:13px; font-weight:700; color:var(--text);">成就徽章墙 (${unlockedCnt}/${badges.length})</span>
+          <button class="btn btn-xs btn-ghost" id="shareBadgeBtn">晒成就图</button>
+        </div>
+        <div class="badge-grid">
+          ${badges
+            .map(
+              (b) => `
+              <div class="badge-tile ${b.ok ? "unlocked" : "locked"}" title="${escapeHtml(b.desc)}">
+                <div class="badge-orb" style="background:${b.ok ? b.grad : "#94A3B8"};">${BADGE_SVG[b.icon] || BADGE_SVG.award}</div>
+                <div class="badge-name">${escapeHtml(b.name)}</div>
+                <div class="badge-sub">${b.ok ? "已解锁" : escapeHtml(b.progress)}</div>
+              </div>
+            `
+            )
+            .join("")}
         </div>
       </div>
 
@@ -1142,7 +1771,7 @@ function renderInspector() {
         <div style="font-size:13px; font-weight:700; margin-bottom:8px;">阅读记录 (${doneList.length})</div>
         ${
           doneList.length === 0
-            ? `<div style="font-size:12px; color:var(--text-tertiary);">读完文章后点击「完成打卡」，此处会记录你的阅读语速。</div>`
+            ? `<div style="font-size:12px; color:var(--text-tertiary);">读完文章后点击「完成打卡」，此处会累计你的阅读字数与语速。</div>`
             : doneList
                 .slice(0, 15)
                 .map(
@@ -1150,7 +1779,7 @@ function renderInspector() {
                   <div style="padding:7px 0; border-top:1px solid var(--hairline); font-size:12px;">
                     <div style="font-weight:600; color:var(--text);">${escapeHtml(r.title)}</div>
                     <div style="color:var(--text-tertiary); margin-top:2px;">
-                      ${escapeHtml(r.date)} · ${escapeHtml(r.topic)} ${r.wpm ? `· <strong style="color:var(--topic-accent);">${r.wpm} WPM</strong>` : ""}
+                      ${escapeHtml(r.date)} · ${Number(r.word_count) || 620} 词 ${r.wpm ? `· <strong style="color:var(--topic-accent);">${r.wpm} WPM</strong>` : ""}
                     </div>
                   </div>
                 `
@@ -1159,6 +1788,26 @@ function renderInspector() {
         }
       </div>
     `;
+
+    $("openSharePosterBtn").addEventListener("click", openSharePosterModal);
+    $("shareBadgeBtn").addEventListener("click", openSharePosterModal);
+    box.querySelectorAll("[data-goal-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.wordGoal = Number(btn.dataset.goalPreset);
+        saveLocal(LS_WORD_GOAL, state.wordGoal);
+        checkAndCelebrateNewBadges();
+        renderInspector();
+        showToast(`已设定阅读目标：${state.wordGoal.toLocaleString()} 词`);
+      });
+    });
+    $("saveGoalBtn").addEventListener("click", () => {
+      const val = Math.max(500, Math.min(500000, parseInt($("customGoalInput").value, 10) || 5000));
+      state.wordGoal = val;
+      saveLocal(LS_WORD_GOAL, state.wordGoal);
+      checkAndCelebrateNewBadges();
+      renderInspector();
+      showToast(`已设定自定义阅读目标：${val.toLocaleString()} 词`);
+    });
   }
 }
 
@@ -1426,6 +2075,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   $("exportVocabBtn").addEventListener("click", exportVocabMarkdown);
 
+  $("closePosterBtn").addEventListener("click", () => $("sharePosterBackdrop").classList.remove("show"));
+  $("downloadPosterBtn").addEventListener("click", downloadSharePoster);
+  $("sharePosterBackdrop").addEventListener("click", (e) => {
+    if (e.target === $("sharePosterBackdrop")) $("sharePosterBackdrop").classList.remove("show");
+  });
+
   $("wpClose").addEventListener("click", hideWordPopup);
   $("wpSaveBtn").addEventListener("click", () => {
     if (state.currentPopupData) saveWordToNotebook(state.currentPopupData);
@@ -1434,6 +2089,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (e.key === "Escape") {
       hideWordPopup();
       closeNotebook();
+      $("sharePosterBackdrop").classList.remove("show");
     }
   });
 

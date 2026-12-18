@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   <!-- ADSENSE_HEAD -->
-  <link rel="stylesheet" href="/static/styles.css?v=20261217e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261218a" />
 </head>
 <body>
 
@@ -34,7 +34,7 @@
     </div>
 
     <div class="top-right">
-      <span class="stat-chip">今日已读 <strong id="todayDone">0</strong>/10 · <strong id="avgWpm">--</strong> WPM</span>
+      <span class="stat-chip">今日 <strong id="todayDone">0</strong>/10 · 累计 <strong id="totalWordsTop">0</strong> 词 · <strong id="avgWpm">--</strong> WPM</span>
 
       <button class="btn btn-glass" id="openNotebookBtn">
         <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -146,6 +146,26 @@
     </div>
   </div>
 
+  <!-- SHARE CHECK-IN POSTER MODAL -->
+  <div class="modal-backdrop" id="sharePosterBackdrop">
+    <div class="share-modal">
+      <div class="share-modal-head">
+        <span style="font-size:15.5px; font-weight:700;">今日阅读成就打卡图</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-xs btn-topic" id="downloadPosterBtn">保存高清图片 (PNG)</button>
+          <button class="btn btn-xs" id="closePosterBtn">关闭</button>
+        </div>
+      </div>
+      <div class="share-modal-body">
+        <canvas id="sharePosterCanvas" width="900" height="1200" style="display:none;"></canvas>
+        <img id="sharePosterPreview" class="share-poster-img" alt="YasiReading 打卡分享图" />
+        <div style="font-size:12px; color:var(--text-tertiary); margin-top:10px; text-align:center;">
+          3:4 比例超清直出 · 可直接发小红书 / 朋友圈打卡（手机端也可长按图片保存）
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <noscript>
@@ -165,6 +185,6 @@
       </p>
     </div>
   </noscript>
-  <script src="/static/app.js?v=20261217e"></script>
+  <script src="/static/app.js?v=20261218a"></script>
 </body>
 </html>

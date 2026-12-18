@@ -4,11 +4,13 @@ IELTS Daily Reading Web Server (Beijing Time UTC+8 Auto-Refresh + Live Internet 
 Zero external web framework required (uses Python stdlib ThreadingHTTPServer).
 """
 
+import asyncio
 import concurrent.futures
 import hashlib
 import json
 import mimetypes
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -69,7 +71,136 @@ _LAST_CRAWL_TS = {}  # mode -> unix timestamp of last manual crawl (cooldown gua
 _MAX_DAILY_BATCHES = 3
 _REFRESH_COOLDOWN_SEC = 120
 _TTS_CACHE = {}  # (word_lower, accent) -> bytes (LRU capped at 400)
+_PARA_TTS_CACHE = {}  # (md5_hash, voice_id) -> bytes (LRU capped at 40 paragraphs, ~8MB max)
 _PAGE_CACHE = {}  # (route, adsense_id) -> rendered HTML string (0% CPU repeated hits)
+
+NEURAL_VOICES = {
+    "uk_f": "en-GB-SoniaNeural",
+    "uk_m": "en-GB-RyanNeural",
+    "us_f": "en-US-AriaNeural",
+}
+
+
+def _split_tts_chunks(text: str, max_len: int = 175) -> list:
+    """Split a paragraph into natural <=175-char chunks for fallback HTTP TTS engines."""
+    sents = re.split(r"(?<=[.!?;:])\s+", text.strip())
+    chunks = []
+    cur = ""
+    for s in sents:
+        s = s.strip()
+        if not s:
+            continue
+        if len(cur) + len(s) + 1 <= max_len:
+            cur = (cur + " " + s).strip()
+        else:
+            if cur:
+                chunks.append(cur)
+            if len(s) <= max_len:
+                cur = s
+            else:
+                # Split extra-long sentence on commas or spaces
+                parts = re.split(r"(?<=,)\s+", s)
+                sub = ""
+                for p in parts:
+                    if len(sub) + len(p) + 1 <= max_len:
+                        sub = (sub + " " + p).strip()
+                    else:
+                        if sub:
+                            chunks.append(sub)
+                        while len(p) > max_len:
+                            cut = p.rfind(" ", 0, max_len)
+                            if cut < 40:
+                                cut = max_len
+                            chunks.append(p[:cut].strip())
+                            p = p[cut:].strip()
+                        sub = p
+                cur = sub
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def synthesize_paragraph_audio(text: str, voice_key: str = "uk_f") -> bytes:
+    """
+    Free studio-quality human neural narration for an English paragraph (for full-article listening).
+    Primary: Microsoft Neural Edge-TTS (en-GB-SoniaNeural / en-GB-RyanNeural / en-US-AriaNeural).
+    Fallback: Chunked free Google/Youdao MP3 synthesis.
+    Cached in bounded LRU RAM cache (max 40 paragraphs) for instant zero-CPU replay.
+    """
+    clean = " ".join((text or "").strip().split())
+    if not clean:
+        return b""
+    clean = clean[:1600]
+    vk = voice_key if voice_key in NEURAL_VOICES else "uk_f"
+    voice_name = NEURAL_VOICES[vk]
+    hkey = (hashlib.md5(clean.encode("utf-8")).hexdigest(), vk)
+
+    with _LOCK:
+        cached = _PARA_TTS_CACHE.get(hkey)
+    if cached:
+        return cached
+
+    audio_bytes = b""
+
+    # 1) Primary: Microsoft Edge Neural TTS (completely free, broadcast-quality human voice!)
+    try:
+        import edge_tts  # type: ignore
+
+        async def _run_edge():
+            comm = edge_tts.Communicate(clean, voice_name)
+            buf = bytearray()
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+
+        audio_bytes = asyncio.run(_run_edge())
+    except Exception as e:
+        print(f"[tts-para] edge-tts fallback triggered ({type(e).__name__}: {e})")
+        audio_bytes = b""
+
+    # 2) Fallback: Seamless chunked Google Translate TTS / Youdao MP3
+    if len(audio_bytes) < 1024:
+        chunks = _split_tts_chunks(clean, max_len=175)
+        tl = "en-US" if vk == "us_f" else "en-GB"
+        yd_type = 2 if vk == "us_f" else 1
+        buf = bytearray()
+        for ch in chunks:
+            got = b""
+            try:
+                r = requests.get(
+                    "https://translate.google.com/translate_tts",
+                    params={"ie": "UTF-8", "client": "tw-ob", "tl": tl, "q": ch},
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    timeout=8.0,
+                )
+                if r.ok and len(r.content) > 400:
+                    got = r.content
+            except Exception:
+                pass
+            if not got:
+                try:
+                    r2 = requests.get(
+                        "https://dict.youdao.com/dictvoice",
+                        params={"audio": ch, "type": yd_type},
+                        headers={"User-Agent": "Mozilla/5.0"},
+                        timeout=8.0,
+                    )
+                    if r2.ok and len(r2.content) > 400:
+                        got = r2.content
+                except Exception:
+                    pass
+            if got:
+                buf.extend(got)
+        if len(buf) > 1024:
+            audio_bytes = bytes(buf)
+
+    if len(audio_bytes) > 1024:
+        with _LOCK:
+            if len(_PARA_TTS_CACHE) >= 40:
+                _PARA_TTS_CACHE.pop(next(iter(_PARA_TTS_CACHE)))
+            _PARA_TTS_CACHE[hkey] = audio_bytes
+    return audio_bytes
 
 
 def _daily_cache_path(mode: str = "ielts_a") -> str:
@@ -775,6 +906,25 @@ class IELTSHandler(BaseHTTPRequestHandler):
             text = body.get("text", "")
             zh = translate_en_to_zh(text)
             self._send_json({"zh": zh})
+            return
+
+        if path == "/api/tts-para":
+            text = body.get("text", "")
+            voice = body.get("voice", "uk_f")
+            mp3 = synthesize_paragraph_audio(text, voice)
+            if not mp3:
+                self.send_error(503, "Paragraph audio temporarily unavailable")
+                return
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(mp3)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(mp3)
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                pass
             return
 
         if path == "/api/analyze-sentence":
