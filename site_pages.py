@@ -10,6 +10,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from exam_modes import CET_CHINA_CULTURE_ARTICLES
 from ielts_nlp import analyze_article
+from cover_service import get_curated_cover_for_slug
 
 BJ_TZ = timezone(timedelta(hours=8))
 SITE_DOMAIN = os.environ.get("SITE_DOMAIN", "https://yasireading.com").rstrip("/")
@@ -213,6 +214,8 @@ a:hover { text-decoration: underline; }
   background: var(--accent-grad);
   box-shadow: 0 18px 42px rgba(29, 78, 216, 0.22);
   margin-bottom: 24px;
+  position: relative;
+  overflow: hidden;
 }
 .sp-hero.emerald {
   background: linear-gradient(135deg, #047857 0%, #0D9488 52%, #06B6D4 100%);
@@ -244,6 +247,61 @@ a:hover { text-decoration: underline; }
   line-height: 1.7;
   color: rgba(255, 255, 255, 0.92);
   max-width: 780px;
+}
+.sp-hero.has-cover {
+  min-height: 256px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.sp-hero-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+}
+.sp-hero-cover-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(108deg, rgba(6, 44, 38, 0.90) 0%, rgba(15, 118, 110, 0.62) 52%, rgba(2, 132, 199, 0.24) 100%);
+}
+.sp-hero > *:not(.sp-hero-cover-img):not(.sp-hero-cover-scrim) {
+  position: relative;
+  z-index: 2;
+}
+.sp-art-card {
+  background: #FFFFFF;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.sp-art-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.10);
+  border-color: rgba(13, 148, 136, 0.35);
+}
+.sp-art-thumb {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  object-fit: cover;
+  display: block;
+  background: linear-gradient(135deg, #047857 0%, #0D9488 55%, #0284C7 100%);
+}
+.sp-art-body {
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  flex: 1;
+  gap: 10px;
 }
 
 .sp-card {
@@ -500,8 +558,14 @@ def _render_shell(
     active_nav: str,
     body_html: str,
     extra_script: str = "",
+    og_image: str = "",
 ) -> str:
     canonical = f"{SITE_DOMAIN}{canonical_path}"
+    og_img_tag = (
+        f'\n  <meta property="og:image" content="{html.escape(og_image, quote=True)}" />'
+        if og_image
+        else ""
+    )
     nav_items = [
         ("/", "每日精读", "home"),
         ("/articles", "传统文化精选", "articles"),
@@ -527,7 +591,7 @@ def _render_shell(
   <meta property="og:title" content="{html.escape(title, quote=True)}" />
   <meta property="og:description" content="{html.escape(description, quote=True)}" />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="{html.escape(canonical, quote=True)}" />
+  <meta property="og:url" content="{html.escape(canonical, quote=True)}" />{og_img_tag}
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
@@ -1210,21 +1274,32 @@ def render_articles_index_page() -> str:
     for idx, a in enumerate(CET_CHINA_CULTURE_ARTICLES, 1):
         slug = a["url"].rsplit("/", 1)[-1]
         wc = sum(len(p.split()) for p in a["paragraphs"])
-        lead = a["paragraphs"][0][:145].rstrip() + "..."
+        lead = a["paragraphs"][0][:135].rstrip() + "..."
+        cov = get_curated_cover_for_slug(slug)
+        thumb_html = (
+            f'<a href="/article/{html.escape(slug)}" style="display:block;">'
+            f'<img class="sp-art-thumb" src="{html.escape(cov["cover_url"])}" alt="{html.escape(a["title"])}" loading="lazy" />'
+            f'</a>'
+            if cov
+            else ""
+        )
         cards.append(
-            f'<article class="syn-item" style="display:flex; flex-direction:column; justify-content:space-between; gap:10px;">'
-            f'  <div>'
-            f'    <div class="syn-top">'
-            f'      <span class="syn-tag hot">第 {idx:02d} 篇 · {wc} 词</span>'
-            f'      <span class="syn-tag">四六级 / 雅思文化</span>'
+            f'<article class="sp-art-card">'
+            f'  {thumb_html}'
+            f'  <div class="sp-art-body">'
+            f'    <div>'
+            f'      <div class="syn-top">'
+            f'        <span class="syn-tag hot">第 {idx:02d} 篇 · {wc} 词</span>'
+            f'        <span class="syn-tag">四六级 / 雅思文化</span>'
+            f'      </div>'
+            f'      <h3 style="margin:6px 0 8px; font-size:16.5px; line-height:1.38;">'
+            f'        <a href="/article/{html.escape(slug)}" style="color:#0F172A;">{html.escape(a["title"])}</a>'
+            f'      </h3>'
+            f'      <p style="margin:0; font-size:13.5px; line-height:1.6; color:#475569;">{html.escape(lead)}</p>'
             f'    </div>'
-            f'    <h3 style="margin:6px 0 8px; font-size:16.5px; line-height:1.38;">'
-            f'      <a href="/article/{html.escape(slug)}" style="color:#0F172A;">{html.escape(a["title"])}</a>'
-            f'    </h3>'
-            f'    <p style="margin:0; font-size:13.5px; line-height:1.6; color:#475569;">{html.escape(lead)}</p>'
-            f'  </div>'
-            f'  <div style="padding-top:6px;">'
-            f'    <a href="/article/{html.escape(slug)}" style="font-size:13.5px; font-weight:700; color:#2563EB;">阅读全文 + 真人朗读 &amp; 核心词表 →</a>'
+            f'    <div style="padding-top:6px;">'
+            f'      <a href="/article/{html.escape(slug)}" style="font-size:13.5px; font-weight:700; color:#0F766E;">阅读全文 + 真人朗读 &amp; 核心词表 →</a>'
+            f'    </div>'
             f'  </div>'
             f'</article>'
         )
@@ -1305,14 +1380,25 @@ def render_standalone_article_page(slug: str):
         rslug = rel["url"].rsplit("/", 1)[-1]
         related.append(f'<li><a href="/article/{html.escape(rslug)}" style="font-weight:600;">{html.escape(rel["title"])}</a></li>')
 
+    cov = get_curated_cover_for_slug(slug)
+    hero_cov_html = (
+        f'<img class="sp-hero-cover-img" src="{html.escape(cov["cover_url"])}" alt="{html.escape(target["title"])}" />'
+        f'<div class="sp-hero-cover-scrim"></div>'
+        if cov
+        else ""
+    )
+    og_img_abs = f'{SITE_DOMAIN}{cov["cover_url"]}' if cov else ""
+
     body = f"""
-    <section class="sp-hero emerald">
+    <section class="sp-hero emerald {"has-cover" if cov else ""}">
+      {hero_cov_html}
       <span class="sp-hero-kicker">中国传统文化英文精读 · {analysis["word_count"]} 词 · {len(analysis["vocab"])} 组核心考点词</span>
       <h1>{html.escape(target["title"])}</h1>
       <p>点击正文高亮词汇即可听真人英音；点击下方按钮可免费开启全文真人神经网络朗读磨耳朵，或前往 <a href="/?mode=cet" style="color:#FFF; text-decoration:underline; font-weight:700;">四六级交互精读工作台</a> 使用 4 档难度调节、生词本与真题测验！</p>
-      <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+      <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
         <button id="saPlayBtn" style="border:none; border-radius:999px; padding:10px 22px; font-size:14px; font-weight:800; background:#FFFFFF; color:#047857; cursor:pointer;">🎧 免费全文真人朗读</button>
         <a href="/?mode=cet" style="border-radius:999px; padding:10px 20px; font-size:14px; font-weight:700; background:rgba(255,255,255,0.18); color:#FFFFFF; text-decoration:none;">进入工作台练测验 →</a>
+        {f'<span style="margin-left:auto; font-size:11.5px; color:rgba(255,255,255,0.76);">{html.escape(cov["cover_credit"])}</span>' if cov else ""}
       </div>
     </section>
 
@@ -1396,6 +1482,7 @@ def render_standalone_article_page(slug: str):
         active_nav="articles",
         body_html=body,
         extra_script=script,
+        og_image=og_img_abs,
     )
 
 

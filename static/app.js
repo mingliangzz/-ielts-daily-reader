@@ -118,62 +118,73 @@ function _speakTTS(text) {
 
 const SPEAKER_SVG = `<svg class="icon" style="width:13px;height:13px;" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
 
-// Bright, vivid, luminous Apple editorial gradients — vibrant & fresh, ZERO red!
+// Bright, vivid, luminous Apple editorial gradients + topic-harmonized photo scrims — ZERO red!
 const TOPIC_THEMES = {
   cn_culture: {
     accent: "#0F766E",
     soft: "rgba(15, 118, 110, 0.12)",
     grad: "linear-gradient(135deg, #047857 0%, #0D9488 48%, #0284C7 100%)",
+    scrim: "linear-gradient(108deg, rgba(6, 44, 38, 0.88) 0%, rgba(15, 118, 110, 0.56) 48%, rgba(2, 132, 199, 0.18) 100%)",
   },
   ecology: {
     accent: "#0D9488",
     soft: "rgba(13, 148, 136, 0.11)",
     grad: "linear-gradient(135deg, #0D9488 0%, #14B8A6 52%, #0EA5E9 100%)",
+    scrim: "linear-gradient(108deg, rgba(8, 47, 56, 0.88) 0%, rgba(13, 148, 136, 0.56) 48%, rgba(14, 165, 233, 0.20) 100%)",
   },
   biology: {
     accent: "#16A34A",
     soft: "rgba(22, 163, 74, 0.11)",
     grad: "linear-gradient(135deg, #15803D 0%, #22C55E 52%, #14B8A6 100%)",
+    scrim: "linear-gradient(108deg, rgba(10, 46, 28, 0.88) 0%, rgba(21, 128, 61, 0.56) 48%, rgba(20, 184, 166, 0.20) 100%)",
   },
   tech: {
     accent: "#2563EB",
     soft: "rgba(37, 99, 235, 0.11)",
     grad: "linear-gradient(135deg, #1D4ED8 0%, #2563EB 52%, #06B6D4 100%)",
+    scrim: "linear-gradient(108deg, rgba(15, 23, 56, 0.88) 0%, rgba(29, 78, 216, 0.58) 48%, rgba(6, 182, 212, 0.20) 100%)",
   },
   health: {
     accent: "#059669",
     soft: "rgba(5, 150, 105, 0.11)",
     grad: "linear-gradient(135deg, #047857 0%, #10B981 52%, #06B6D4 100%)",
+    scrim: "linear-gradient(108deg, rgba(6, 46, 38, 0.88) 0%, rgba(4, 120, 87, 0.56) 48%, rgba(6, 182, 212, 0.20) 100%)",
   },
   history: {
     accent: "#D97706",
     soft: "rgba(217, 119, 6, 0.11)",
     grad: "linear-gradient(135deg, #B45309 0%, #D97706 52%, #F59E0B 100%)",
+    scrim: "linear-gradient(108deg, rgba(46, 28, 12, 0.88) 0%, rgba(146, 64, 14, 0.56) 48%, rgba(217, 119, 6, 0.20) 100%)",
   },
   education: {
     accent: "#6366F1",
     soft: "rgba(99, 102, 241, 0.11)",
     grad: "linear-gradient(135deg, #4338CA 0%, #6366F1 52%, #8B5CF6 100%)",
+    scrim: "linear-gradient(108deg, rgba(24, 21, 66, 0.88) 0%, rgba(67, 56, 202, 0.58) 48%, rgba(139, 92, 246, 0.22) 100%)",
   },
   business: {
     accent: "#0284C7",
     soft: "rgba(2, 132, 199, 0.11)",
     grad: "linear-gradient(135deg, #0369A1 0%, #0284C7 52%, #38BDF8 100%)",
+    scrim: "linear-gradient(108deg, rgba(12, 34, 58, 0.88) 0%, rgba(3, 105, 161, 0.58) 48%, rgba(56, 189, 248, 0.20) 100%)",
   },
   urban: {
     accent: "#4F46E5",
     soft: "rgba(79, 70, 229, 0.11)",
     grad: "linear-gradient(135deg, #3730A3 0%, #4F46E5 52%, #0EA5E9 100%)",
+    scrim: "linear-gradient(108deg, rgba(19, 20, 58, 0.88) 0%, rgba(55, 48, 163, 0.58) 48%, rgba(14, 165, 233, 0.22) 100%)",
   },
   culture: {
     accent: "#7C3AED",
     soft: "rgba(124, 58, 237, 0.11)",
     grad: "linear-gradient(135deg, #6D28D9 0%, #8B5CF6 52%, #A855F7 100%)",
+    scrim: "linear-gradient(108deg, rgba(34, 18, 68, 0.88) 0%, rgba(109, 40, 217, 0.56) 48%, rgba(168, 85, 247, 0.22) 100%)",
   },
   agriculture: {
     accent: "#0891B2",
     soft: "rgba(8, 145, 178, 0.11)",
     grad: "linear-gradient(135deg, #0E7490 0%, #06B6D4 52%, #10B981 100%)",
+    scrim: "linear-gradient(108deg, rgba(8, 46, 56, 0.88) 0%, rgba(14, 116, 144, 0.56) 48%, rgba(16, 185, 129, 0.20) 100%)",
   },
 };
 
@@ -187,6 +198,7 @@ function applyDynamicTopicTheme(tid) {
   root.style.setProperty("--topic-accent", t.accent);
   root.style.setProperty("--topic-soft", t.soft);
   root.style.setProperty("--topic-grad", t.grad);
+  root.style.setProperty("--topic-scrim", t.scrim || TOPIC_THEMES.tech.scrim);
 }
 
 function loadLocal(key, fallback) {
@@ -817,14 +829,48 @@ async function openSharePosterModal() {
   ctx.fillText(m.today, 742, 94);
   ctx.textAlign = "left";
 
-  // 3. Hero Word-Count & Goal Card (Sapphire -> Cyan gradient)
+  // 3. Hero Word-Count & Goal Card (Sapphire -> Cyan gradient + subtle active article cover backdrop)
+  let posterCoverImg = null;
+  const activeArtForPoster = getActiveArticle();
+  if (activeArtForPoster && activeArtForPoster.cover_url) {
+    try {
+      posterCoverImg = await new Promise((resolve) => {
+        const im = new Image();
+        im.crossOrigin = "anonymous";
+        const to = setTimeout(() => resolve(null), 2600);
+        im.onload = () => { clearTimeout(to); resolve(im); };
+        im.onerror = () => { clearTimeout(to); resolve(null); };
+        im.src = activeArtForPoster.cover_url;
+      });
+    } catch {}
+  }
+
+  ctx.save();
   _drawRoundedRect(ctx, 64, 152, 772, 326, 30);
+  ctx.clip();
   const heroG = ctx.createLinearGradient(64, 152, 836, 478);
   heroG.addColorStop(0, "#1D4ED8");
   heroG.addColorStop(0.52, "#2563EB");
   heroG.addColorStop(1, "#06B6D4");
   ctx.fillStyle = heroG;
-  ctx.fill();
+  ctx.fillRect(64, 152, 772, 326);
+
+  if (posterCoverImg && posterCoverImg.naturalWidth > 0) {
+    const cardW = 772, cardH = 326;
+    const scale = Math.max(cardW / posterCoverImg.naturalWidth, cardH / posterCoverImg.naturalHeight);
+    const dw = posterCoverImg.naturalWidth * scale;
+    const dh = posterCoverImg.naturalHeight * scale;
+    ctx.globalAlpha = 0.34;
+    ctx.drawImage(posterCoverImg, 64 + (cardW - dw) / 2, 152 + (cardH - dh) / 2, dw, dh);
+    ctx.globalAlpha = 1;
+    const scrimG = ctx.createLinearGradient(64, 152, 836, 478);
+    scrimG.addColorStop(0, "rgba(15, 23, 56, 0.78)");
+    scrimG.addColorStop(0.55, "rgba(29, 78, 216, 0.54)");
+    scrimG.addColorStop(1, "rgba(6, 182, 212, 0.32)");
+    ctx.fillStyle = scrimG;
+    ctx.fillRect(64, 152, 772, 326);
+  }
+  ctx.restore();
 
   ctx.fillStyle = "rgba(255,255,255,0.86)";
   ctx.font = '700 22px "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -1243,8 +1289,16 @@ function renderReaderView() {
   const isDone = !!prevRec;
   const isAdapted = state.activeLevel !== "original";
 
+  const hasCover = !!art.cover_url;
+  const coverCreditHtml = art.cover_credit
+    ? art.cover_credit_url
+      ? `<a class="hero-credit" href="${escapeHtml(art.cover_credit_url)}" target="_blank" rel="noopener">${escapeHtml(art.cover_credit)}</a>`
+      : `<span class="hero-credit">${escapeHtml(art.cover_credit)}</span>`
+    : "";
+
   $("readerInner").innerHTML = `
-    <header class="article-hero">
+    <header class="article-hero ${hasCover ? "has-cover" : ""}" id="articleHeroBox">
+      ${hasCover ? `<img class="hero-cover-img" id="heroCoverImg" src="${escapeHtml(art.cover_url)}" alt="${escapeHtml(art.topic.en)}" loading="eager" decoding="async" /><div class="hero-cover-scrim"></div>` : ""}
       <div class="article-kicker">
         <span class="hero-topic-tag">${escapeHtml(art.topic.name)} · ${escapeHtml(art.topic.en)}</span>
         <span>${escapeHtml(art.source)}</span>
@@ -1258,6 +1312,7 @@ function renderReaderView() {
         <span class="hero-chip">均句长 <strong>${art.avg_sentence_len}</strong> 词</span>
         <span class="hero-chip">建议限时 <strong>${art.target_minutes}</strong> 分钟</span>
       </div>
+      ${hasCover ? coverCreditHtml : ""}
     </header>
 
     <div class="reader-toolbar">
@@ -1351,6 +1406,20 @@ function renderReaderView() {
   `;
 
   $("readerPane").scrollTop = 0;
+  const heroImgEl = $("heroCoverImg");
+  if (heroImgEl) {
+    const onCoverReady = () => heroImgEl.classList.add("loaded");
+    if (heroImgEl.complete && heroImgEl.naturalWidth > 0) {
+      onCoverReady();
+    } else {
+      heroImgEl.addEventListener("load", onCoverReady, { once: true });
+      heroImgEl.addEventListener("error", () => {
+        heroImgEl.style.display = "none";
+        const box = $("articleHeroBox");
+        if (box) box.classList.remove("has-cover");
+      }, { once: true });
+    }
+  }
   updateTimerUI(art);
 
   $("timerToggleBtn").addEventListener("click", toggleTimer);

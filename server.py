@@ -42,6 +42,7 @@ from exam_modes import (
 )
 from text_simplifier import adapt_article_difficulty
 from quiz_generator import get_or_generate_quiz
+from cover_service import attach_covers_to_articles, get_pexels_api_key
 from site_pages import (
     adsense_head_tag,
     ga4_head_tag,
@@ -445,14 +446,22 @@ def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
 
     batches = _normalize_cache_batches(cache)
     if batches and len(batches[0].get("articles", [])) >= 6:
+        payload = _select_batch_payload(cache, batch)
+        # Backfill editorial covers onto older cached batches seamlessly (instant for pool/curated!)
+        try:
+            if attach_covers_to_articles(payload["articles"], allow_live_api=bool(get_pexels_api_key())):
+                with _LOCK:
+                    _save_json(cpath, cache)
+        except Exception as e:
+            print(f"[covers:{m}] backfill warn: {e}")
         if cache.get("beijing_date") != today and not already_refreshing:
             threading.Thread(
                 target=refresh_daily_articles,
                 kwargs={"force": True, "mode": m, "reset_day": True},
                 daemon=True,
             ).start()
-            return _select_batch_payload(cache, batch), True
-        return _select_batch_payload(cache, batch), already_refreshing
+            return payload, True
+        return payload, already_refreshing
 
     fresh = refresh_daily_articles(force=True, mode=m, reset_day=True)
     return _select_batch_payload(fresh, 1), False

@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 
 from ielts_nlp import analyze_article, DATA_DIR
 from exam_modes import CET_CHINA_CULTURE_ARTICLES, MODE_FEEDS, normalize_mode
+from cover_service import attach_covers_to_articles
 
 BJ_TZ = timezone(timedelta(hours=8))
 
@@ -548,7 +549,12 @@ def fetch_curated_articles(target_count: int = 10, exclude_urls: set = None, mod
                 ordered.append(other_list[oi]); oi += 1
         selected = ordered
 
-    return selected[:target_count]
+    final_articles = selected[:target_count]
+    try:
+        attach_covers_to_articles(final_articles, allow_live_api=True)
+    except Exception as e:
+        print(f"[fetcher:{m}] cover attach warn: {e}")
+    return final_articles
 
 
 if __name__ == "__main__":
