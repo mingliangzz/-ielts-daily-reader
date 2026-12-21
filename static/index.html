@@ -15,101 +15,169 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   <!-- ADSENSE_HEAD -->
   <!-- GA4_HEAD -->
-  <link rel="stylesheet" href="/static/styles.css?v=20261218c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261221a" />
 </head>
-<body>
+<body data-active-view="discovery">
 
-  <!-- LUXURY MIDNIGHT TOPBAR -->
-  <header class="topbar">
-    <div class="brand-wrap">
-      <div class="brand-mark">
-        <img class="brand-logo-img" src="/static/brand-icon.png" alt="YasiReading" />
-        <span>YasiReading</span>
+  <!-- FLOATING DARK-OBSIDIAN LIQUID GLASS NAVBAR -->
+  <div class="topbar-shell">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-mark" id="brandHomeBtn" title="返回今日导览大厅" style="cursor:pointer;">
+          <img class="brand-logo-img" src="/static/brand-icon.png" alt="YasiReading" />
+          <span>YasiReading</span>
+        </div>
+
+        <div class="view-switcher" role="tablist" aria-label="切换浏览模式">
+          <button class="view-pill active" id="navViewDiscovery" data-set-view="discovery">今日导览</button>
+          <button class="view-pill" id="navViewStudio" data-set-view="studio">精读工作台</button>
+        </div>
+
+        <div class="clock-pill" title="每日北京时间 00:00 自动刷新 10 篇全新外刊">
+          <span class="live-dot"></span>
+          <span id="bjClock">北京 --:--:--</span>
+          <span class="clock-divider"></span>
+          <span class="clock-countdown">下次更新 <span id="bjCountdown">--:--:--</span></span>
+        </div>
       </div>
-      <div class="clock-pill" title="每日北京时间 00:00 自动刷新 10 篇全新外刊">
-        <span class="live-dot"></span>
-        <span id="bjClock">北京 --:--:--</span>
-        <span class="clock-divider"></span>
-        <span class="clock-countdown">下次更新 <span id="bjCountdown">--:--:--</span></span>
+
+      <div class="top-right">
+        <span class="stat-chip">今日 <strong id="todayDone">0</strong>/10 · 累计 <strong id="totalWordsTop">0</strong> 词 · <strong id="avgWpm">--</strong> WPM</span>
+
+        <button class="btn btn-glass" id="openNotebookBtn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>生词本</span>
+          <span id="savedCount" style="color:#38BDF8; font-weight:700;">0</span>
+        </button>
+
+        <button class="btn btn-primary" id="manualRefreshBtn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span id="refreshLabel">换一批</span>
+        </button>
+
+        <div class="segmented" title="切换纸质与光影主题">
+          <button class="seg-btn active" data-set-theme="light">棉纸</button>
+          <button class="seg-btn" data-set-theme="paper">羊皮</button>
+          <button class="seg-btn" data-set-theme="dark">暗夜</button>
+        </div>
+      </div>
+    </header>
+  </div>
+
+  <!-- VIEW 1: APPLE × SAMSUNG FLAGSHIP SEAMLESS DISCOVERY HALL -->
+  <section class="discovery-view" id="discoveryView" aria-label="今日导览大厅">
+    <div class="discovery-inner">
+      <div class="disc-head">
+        <div class="disc-head-left">
+          <h1 class="disc-heading">
+            <span>今日导览</span>
+            <span class="disc-heading-en">Today's Discovery</span>
+          </h1>
+          <div class="disc-subline" id="discoveryDateMeta">正在加载今日 10 篇权威外刊看点…</div>
+        </div>
+        <div class="disc-mode-bar" id="discoveryModeBar" role="tablist" aria-label="导览频道切换">
+          <button class="dmode-btn active" data-mode="ielts_a">雅思 A类</button>
+          <button class="dmode-btn" data-mode="ielts_g">雅思 G类</button>
+          <button class="dmode-btn" data-mode="cet">四六级 · 传统文化</button>
+          <button class="dmode-btn" data-mode="kaoyan">考研英语</button>
+        </div>
+      </div>
+
+      <div class="disc-toolbar">
+        <div class="mood-bar" id="discoveryMoodBar"></div>
+        <button class="btn btn-xs btn-ghost disc-enter-btn" id="discEnterStudioBtn">直接进入精读工作台 →</button>
+      </div>
+
+      <div id="discoveryGrid">
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <div>正在为你甄选今日 10 篇高重合度外刊与视觉大片…</div>
+        </div>
+      </div>
+
+      <footer class="site-mini-footer" style="margin-top:28px;">
+        <span>YasiReading (yasireading.com) · 免费英语外刊精读与真题词库</span>
+        <nav class="site-mini-links" aria-label="导览页脚导航">
+          <a href="/articles">传统文化文库</a>
+          <a href="/synonyms">雅思A词典</a>
+          <a href="/ielts-g">雅思G词库</a>
+          <a href="/cet">四六级传统文化</a>
+          <a href="/kaoyan">考研熟词僻义</a>
+          <a href="/guides">提分攻略</a>
+          <a href="/about">关于本站</a>
+          <a href="/privacy">隐私政策</a>
+          <a href="/disclaimer">版权声明</a>
+          <a href="/contact">联系我们</a>
+        </nav>
+      </footer>
+    </div>
+  </section>
+
+  <!-- VIEW 2: LIQUID GLASS × ARCHIVAL PAPER READING STUDIO -->
+  <div class="studio-shell" id="studioShell">
+    <!-- COLLAPSIBLE SLIM LIQUID GLASS "今日导读" STRIP -->
+    <div class="slim-brief-wrap" id="slimBriefWrap">
+      <div class="slim-brief-bar">
+        <button class="brief-badge-btn" id="briefBackToDiscBtn" title="返回完整今日导览大厅">今日导览 ↗</button>
+        <div class="slim-brief-chips" id="slimBriefChips"></div>
+        <button class="brief-toggle-btn" id="toggleSlimBriefBtn" title="收起或展开顶部导读栏">收起 ⌃</button>
       </div>
     </div>
 
-    <div class="top-right">
-      <span class="stat-chip">今日 <strong id="todayDone">0</strong>/10 · 累计 <strong id="totalWordsTop">0</strong> 词 · <strong id="avgWpm">--</strong> WPM</span>
+    <main class="workspace" id="workspace" data-mobile-view="reader">
 
-      <button class="btn btn-glass" id="openNotebookBtn">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <span>生词本</span>
-        <span id="savedCount" style="color:#38BDF8; font-weight:700;">0</span>
-      </button>
-
-      <button class="btn btn-primary" id="manualRefreshBtn">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        <span id="refreshLabel">换一批</span>
-      </button>
-
-      <div class="segmented" title="切换视觉主题">
-        <button class="seg-btn active" data-set-theme="light">星耀</button>
-        <button class="seg-btn" data-set-theme="paper">琥珀</button>
-        <button class="seg-btn" data-set-theme="dark">暗夜</button>
-      </div>
-    </div>
-  </header>
-
-  <!-- 3-PANE EDITORIAL STUDIO -->
-  <main class="workspace" id="workspace" data-mobile-view="reader">
-
-    <!-- LEFT: COLOR-CODED DAILY 10 DECK -->
-    <aside class="sidebar">
-      <div class="sidebar-head">
-        <div class="mode-switcher" id="examModeSwitcher" role="tablist" aria-label="切换考试频道">
-          <button class="mode-btn active" data-mode="ielts_a" title="雅思学术类 · 702组真题同义替换">雅思A</button>
-          <button class="mode-btn" data-mode="ielts_g" title="雅思G类 · 海外生活与职场指南">雅思G</button>
-          <button class="mode-btn" data-mode="cet" title="大学四六级 · 重点覆盖中国传统文化">四六级</button>
-          <button class="mode-btn" data-mode="kaoyan" title="考研英语一/二 · 深度议论文与熟词僻义">考研</button>
+      <!-- LEFT: FLOATING LIQUID GLASS ARTICLE DECK -->
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="mode-switcher" id="examModeSwitcher" role="tablist" aria-label="切换考试频道">
+            <button class="mode-btn active" data-mode="ielts_a" title="雅思学术类 · 702组真题同义替换">雅思A</button>
+            <button class="mode-btn" data-mode="ielts_g" title="雅思G类 · 海外生活与职场指南">雅思G</button>
+            <button class="mode-btn" data-mode="cet" title="大学四六级 · 重点覆盖中国传统文化">四六级</button>
+            <button class="mode-btn" data-mode="kaoyan" title="考研英语一/二 · 深度议论文与熟词僻义">考研</button>
+          </div>
+          <div class="sidebar-label-row">
+            <span class="sidebar-heading" id="sidebarHeading">今日精选 10 篇</span>
+            <span class="sidebar-meta"><span id="bjDateLabel">--</span> · <span id="batchLabel">第 1 批</span></span>
+          </div>
+          <div class="topic-filters" id="topicFilters"></div>
         </div>
-        <div class="sidebar-label-row">
-          <span class="sidebar-heading" id="sidebarHeading">今日精选 10 篇</span>
-          <span class="sidebar-meta"><span id="bjDateLabel">--</span> · <span id="batchLabel">第 1 批</span></span>
+        <div class="article-list" id="articleList">
+          <div class="loading-state">
+            <div class="spinner"></div>
+            <div>正在加载今日 10 篇外刊…</div>
+          </div>
         </div>
-        <div class="topic-filters" id="topicFilters"></div>
-      </div>
-      <div class="article-list" id="articleList">
-        <div class="loading-state">
-          <div class="spinner"></div>
-          <div>正在加载今日 10 篇外刊…</div>
-        </div>
-      </div>
-      <nav class="sidebar-links" aria-label="站内专栏">
-        <a href="/synonyms" id="modeLexLink">本频道词库</a>
-        <a href="/articles">传统文化文库</a>
-        <a href="/guides">攻略</a>
-      </nav>
-    </aside>
+        <nav class="sidebar-links" aria-label="站内专栏">
+          <a href="/synonyms" id="modeLexLink">本频道词库</a>
+          <a href="/articles">传统文化文库</a>
+          <a href="/guides">攻略</a>
+        </nav>
+      </aside>
 
-    <!-- CENTER: DYNAMIC TOPIC-TINTED MAGAZINE READER -->
-    <section class="reader-pane" id="readerPane">
-      <div class="reader-inner" id="readerInner">
-        <div class="loading-state">
-          <div class="spinner"></div>
-          <div>正在准备精读视图…</div>
+      <!-- CENTER: SEAMLESS BLEED COVER + ARCHIVAL COTTON/PARCHMENT PAPER READER -->
+      <section class="reader-pane" id="readerPane">
+        <div class="reader-inner" id="readerInner">
+          <div class="loading-state">
+            <div class="spinner"></div>
+            <div>正在准备精读纸页…</div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- RIGHT: STUDY STUDIO -->
-    <aside class="inspector">
-      <div class="inspector-head">
-        <div class="segmented">
-          <button class="seg-btn active" data-tab="vocab"><span id="tabVocabTitle">同义词</span> (<span id="tabVocabCnt">0</span>)</button>
-          <button class="seg-btn" data-tab="syntax">长难句 (<span id="tabSyntaxCnt">0</span>)</button>
-          <button class="seg-btn" data-tab="stats">战绩</button>
+      <!-- RIGHT: FLOATING LIQUID GLASS STUDY STUDIO -->
+      <aside class="inspector">
+        <div class="inspector-head">
+          <div class="segmented">
+            <button class="seg-btn active" data-tab="vocab"><span id="tabVocabTitle">同义词</span> (<span id="tabVocabCnt">0</span>)</button>
+            <button class="seg-btn" data-tab="syntax">长难句 (<span id="tabSyntaxCnt">0</span>)</button>
+            <button class="seg-btn" data-tab="stats">战绩</button>
+          </div>
         </div>
-      </div>
-      <div class="tab-content" id="tabContent"></div>
-    </aside>
+        <div class="tab-content" id="tabContent"></div>
+      </aside>
 
-  </main>
+    </main>
+  </div>
 
   <!-- FLOATING GLASS WORD LOOKUP POPOVER -->
   <div class="word-popup" id="wordPopup">
@@ -152,7 +220,7 @@
   <div class="modal-backdrop" id="sharePosterBackdrop">
     <div class="share-modal">
       <div class="share-modal-head">
-        <span style="font-size:15.5px; font-weight:700;">今日阅读成就打卡图</span>
+        <span style="font-size:15.5px; font-weight:700;" id="shareModalTitle">今日阅读成就打卡图</span>
         <div style="display:flex; gap:8px;">
           <button class="btn btn-xs btn-topic" id="downloadPosterBtn">保存高清图片 (PNG)</button>
           <button class="btn btn-xs" id="closePosterBtn">关闭</button>
@@ -181,11 +249,11 @@
 
   <!-- MOBILE NATIVE-APP BOTTOM TAB BAR (ONLY VISIBLE <= 860px) -->
   <nav class="mobile-tabbar" id="mobileTabbar" aria-label="手机底部导航">
-    <button class="mob-tab" data-mob-view="list">
-      <svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-      <span>今日选文</span>
+    <button class="mob-tab active" data-mob-view="discovery">
+      <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>今日导览</span>
     </button>
-    <button class="mob-tab active" data-mob-view="reader">
+    <button class="mob-tab" data-mob-view="reader">
       <svg class="icon" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
       <span>精读正文</span>
     </button>
@@ -214,6 +282,6 @@
       </p>
     </div>
   </noscript>
-  <script src="/static/app.js?v=20261218c"></script>
+  <script src="/static/app.js?v=20261221a"></script>
 </body>
 </html>

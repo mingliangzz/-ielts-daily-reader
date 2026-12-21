@@ -53,6 +53,40 @@ CURATED_CULTURE_SLUGS = {
     "guochao": "当代博物馆国潮美学 · YasiReading",
 }
 
+# Hand-crafted curiosity hooks & ultra-concise chip labels for all 16 Chinese Traditional Culture essays
+CURATED_CULTURE_HOOKS = {
+    "solar-terms": ("为什么两千年前的二十四节气，至今仍在指导现代生态生活？", "二十四节气"),
+    "porcelain": ("为什么景德镇的钴蓝青花瓷历经千年依然改写着世界审美？", "景德镇青花瓷"),
+    "tea-culture": ("一片东方树叶如何演化出风靡全球的慢生活与茶道哲学？", "中国茶道哲学"),
+    "gardens": ("不用一颗铁钉、借景入窗：苏州古典园林藏着怎样的生态智慧？", "苏州古典园林"),
+    "dunhuang": ("面对风沙侵蚀，数字扫描如何让敦煌莫高窟壁画跨越千年永生？", "数字敦煌壁画"),
+    "calligraphy": ("在键盘与触屏时代，为什么练毛笔书法反而让现代人大脑更平静？", "中国书法笔墨"),
+    "embroidery": ("一根丝线劈成六十四缕：年轻传承人如何把苏绣带向世界秀场？", "非遗苏绣技艺"),
+    "tcm": ("从青蒿素诺奖到临床合作：中医药整体观如何与现代医学互补？", "中医药与科学"),
+    "spring-festival": ("正式列入世界非遗：春节习俗为何能跨越国界连接全球共鸣？", "春节申遗习俗"),
+    "opera": ("一桌二椅演尽千山万水：京剧与昆曲的写意美学为何迷倒年轻人？", "京剧昆曲美学"),
+    "dujiangyan": ("2200 年前的都江堰，为何不筑大坝也能自动分洪排沙？", "都江堰无坝治水"),
+    "characters": ("四大古文字为何唯独汉字延续三千年不断？从甲骨文读懂中华基因", "甲骨文与汉字"),
+    "bamboo": ("生长极快又能固碳：东方翠竹为何成为替代塑料的未来绿色材料？", "竹子替代塑料"),
+    "folk-art": ("电影发明前的古老动画：中国皮影戏与剪纸藏着怎样的民间魔力？", "皮影与剪纸艺术"),
+    "philosophy": ("和而不同、顺势而为：两千年前的儒道智慧如何治愈现代焦虑？", "儒道东方哲思"),
+    "guochao": ("博物馆盲盒与宋韵美学：Z世代如何用“国潮”重新讲述中国故事？", "博物馆与国潮"),
+}
+
+TOPIC_HOOK_FALLBACKS = {
+    "tech": "前沿科技最新突破：一文看懂正在改变未来的关键技术趋势",
+    "ecology": "地球气候与自然生态深度观察：揭秘鲜为人知的环境演变密码",
+    "biology": "生命科学与自然界奇妙发现：颠覆直觉的生物演化新视角",
+    "health": "前沿医学与大脑健康新研究：科学解析影响身心状态的关键机制",
+    "history": "穿越时空的考古与文明解码：重新认识被历史尘封的惊人细节",
+    "education": "思维、学习与认知科学洞察：看懂高效大脑背后的底层逻辑",
+    "business": "全球商业与职场新风向：读懂经济变局与高效工作的核心规律",
+    "urban": "现代城市、建筑与居住美学：探索更宜居未来空间的巧妙设计",
+    "culture": "全球文化与艺术思潮精读：从深度外刊视角读懂当代审美演进",
+    "agriculture": "未来农业、食物与生态循环：看人类如何更聪明地与自然共生",
+    "cn_culture": "用英语讲好中国故事：深度精读东方传统文化与非遗当代新生",
+}
+
 # Verified landscape, zero-red, royalty-free Pexels CDN editorial photo pool (HTTP 200 & RGB checked)
 VERIFIED_PEXELS_POOL = {
     "tech": [
@@ -575,9 +609,89 @@ def resolve_cover_for_article(article: dict, batch_used_urls: set = None, allow_
     return picked
 
 
+def _translate_title_to_cn_hook(title: str, topic_id: str = "tech") -> str:
+    """Fast, cached Chinese editorial summary hook for live English headlines (graceful offline fallback)."""
+    clean = " ".join((title or "").strip().split())
+    if not clean:
+        return TOPIC_HOOK_FALLBACKS.get(topic_id, TOPIC_HOOK_FALLBACKS["tech"])
+    hkey = hashlib.md5(clean.encode("utf-8")).hexdigest()[:12]
+    hist = _load_history()
+    cached = (hist.get("hook_cache") or {}).get(hkey)
+    if cached:
+        return cached
+
+    zh = ""
+    try:
+        r = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "en", "tl": "zh-CN", "dt": "t", "q": clean[:180]},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=2.8,
+        )
+        if r.ok:
+            data = r.json()
+            if isinstance(data, list) and data and isinstance(data[0], list):
+                zh = "".join(seg[0] for seg in data[0] if isinstance(seg, list) and seg and seg[0]).strip()
+    except Exception:
+        zh = ""
+
+    if zh and len(zh) >= 6:
+        # Clean extra quotes/spaces and keep crisp magazine length
+        zh = re.sub(r"\s+", " ", zh).strip(" \"'“”")
+        if len(zh) > 42:
+            zh = zh[:40].rstrip("，,、：:") + "…"
+        with _COVER_LOCK:
+            hc = hist.setdefault("hook_cache", {})
+            if len(hc) > 350:
+                keys = list(hc.keys())[-260:]
+                hist["hook_cache"] = {k: hc[k] for k in keys}
+            hist["hook_cache"][hkey] = zh
+        return zh
+    return TOPIC_HOOK_FALLBACKS.get(topic_id, TOPIC_HOOK_FALLBACKS["tech"])
+
+
+def _compute_mood_tags(article: dict) -> list:
+    """Derive human-friendly curiosity & reading-duration tags for Discovery Hall filtering."""
+    tags = []
+    wc = int(article.get("word_count") or 600)
+    tmins = int(article.get("target_minutes") or 4)
+    tid = (article.get("topic") or {}).get("id") or "tech"
+    tl = (article.get("title") or "").lower()
+
+    if wc <= 620 or tmins <= 3:
+        tags.append("3分钟快读")
+    if tid == "cn_culture" or "yasireading.com/article/" in (article.get("url") or ""):
+        tags.append("东方文化")
+    if tid == "tech" or any(k in tl for k in ("ai", "quantum", "chip", "robot", "space", "mars", "nasa", "algorithm")):
+        tags.append("前沿科技")
+    if any(k in tl for k in ("why", "how", "secret", "myth", "hidden", "surpris", "brain", "ancient", "without", "mystery", "discover", "new study")) or tid in ("biology", "ecology", "health", "history"):
+        tags.append("颠覆认知")
+    if tid in ("business", "urban", "education"):
+        tags.append("职场与思维")
+    if not tags:
+        tags.append("精选外刊")
+    return tags[:3]
+
+
+def _make_short_cn_label(cn_hook: str, topic_name: str = "") -> str:
+    """Create a 5-9 char chip label for the slim top '今日导读' strip."""
+    s = re.sub(r"[？?！!。：:，,、\"“”]", " ", cn_hook or "").strip()
+    parts = [p.strip() for p in s.split() if len(p.strip()) >= 3]
+    if parts:
+        # Prefer first concise clause without question filler
+        cand = re.sub(r"^(为什么|为何|如何|怎样|面对)", "", parts[0]).strip()
+        if len(cand) >= 4:
+            return cand[:9]
+    if s:
+        return s.replace(" ", "")[:9]
+    return (topic_name or "精选外刊").split("、")[0][:8]
+
+
 def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bool:
     """
-    Ensure every article in `articles` has a unique, topic-matched cover_url & cover_credit.
+    Ensure every article in `articles` has:
+      - a unique, topic-matched cover_url & cover_credit
+      - a Chinese curiosity hook (`cn_hook`), compact chip label (`short_cn_label`), and `mood_tags`
     Returns True if any article was updated (so caller can persist updated cache).
     """
     if not articles:
@@ -589,7 +703,8 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
     for a in articles:
         existing_url = a.get("cover_url") or ""
         existing_src = a.get("cover_source") or ""
-        is_curated_slug = bool(_extract_curated_slug(a.get("url") or ""))
+        slug = _extract_curated_slug(a.get("url") or "")
+        is_curated_slug = bool(slug)
         needs_resolve = (
             not existing_url
             or existing_url in batch_used
@@ -598,14 +713,27 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
         )
         if not needs_resolve:
             batch_used.add(existing_url)
-            continue
+        else:
+            cov = resolve_cover_for_article(a, batch_used_urls=batch_used, allow_live_api=allow_live_api)
+            a["cover_url"] = cov["cover_url"]
+            a["cover_credit"] = cov.get("cover_credit", "")
+            a["cover_credit_url"] = cov.get("cover_credit_url", "")
+            a["cover_source"] = cov.get("cover_source", "pexels_pool")
+            changed = True
 
-        cov = resolve_cover_for_article(a, batch_used_urls=batch_used, allow_live_api=allow_live_api)
-        a["cover_url"] = cov["cover_url"]
-        a["cover_credit"] = cov.get("cover_credit", "")
-        a["cover_credit_url"] = cov.get("cover_credit_url", "")
-        a["cover_source"] = cov.get("cover_source", "pexels_pool")
-        changed = True
+        # Attach Chinese curiosity hook + compact chip label + mood tags for Discovery Hall
+        if not a.get("cn_hook") or not a.get("short_cn_label") or not a.get("mood_tags"):
+            if slug and slug in CURATED_CULTURE_HOOKS:
+                hook, short_lbl = CURATED_CULTURE_HOOKS[slug]
+            else:
+                tid = (a.get("topic") or {}).get("id") or "tech"
+                tname = (a.get("topic") or {}).get("name") or ""
+                hook = a.get("cn_hook") or _translate_title_to_cn_hook(a.get("title", ""), tid)
+                short_lbl = _make_short_cn_label(hook, tname)
+            a["cn_hook"] = hook
+            a["short_cn_label"] = short_lbl
+            a["mood_tags"] = _compute_mood_tags(a)
+            changed = True
 
     if changed:
         _save_history()
