@@ -42,7 +42,13 @@ from exam_modes import (
 )
 from text_simplifier import adapt_article_difficulty
 from quiz_generator import get_or_generate_quiz
-from cover_service import attach_covers_to_articles, has_live_photo_api, has_llm_hook_api
+from cover_service import (
+    attach_covers_to_articles,
+    get_hook_diagnostics,
+    has_live_photo_api,
+    has_llm_hook_api,
+    needs_live_enrichment,
+)
 from site_pages import (
     adsense_head_tag,
     build_ssr_daily_digest,
@@ -436,10 +442,55 @@ def _select_batch_payload(cache: dict, requested_batch: int = 1) -> dict:
     }
 
 
+_ENRICHING_KEYS = set()
+_LAST_ENRICH_TS = {}
+_ENRICH_COOLDOWN_SEC = 75
+
+
+def _trigger_bg_enrichment(mode: str, batch_num: int) -> bool:
+    """
+    Upgrade cached articles with live Gemini hooks & Unsplash covers in a background daemon thread
+    so GET /api/daily ALWAYS returns in <30ms and NEVER blocks on external APIs!
+    """
+    m = normalize_mode(mode)
+    ekey = f"{m}:{int(batch_num or 1)}"
+    now = time.time()
+    with _LOCK:
+        if ekey in _ENRICHING_KEYS:
+            return True
+        if now - _LAST_ENRICH_TS.get(ekey, 0) < _ENRICH_COOLDOWN_SEC:
+            return False
+        _ENRICHING_KEYS.add(ekey)
+        _LAST_ENRICH_TS[ekey] = now
+
+    def _worker():
+        cpath = _daily_cache_path(m)
+        try:
+            with _LOCK:
+                cache = _load_json(cpath, None)
+            if not cache:
+                return
+            payload = _select_batch_payload(cache, batch_num)
+            arts = payload.get("articles") or []
+            if not arts:
+                return
+            if attach_covers_to_articles(arts, allow_live_api=True):
+                with _LOCK:
+                    _save_json(cpath, cache)
+        except Exception as e:
+            print(f"[enrich:{ekey}] warn: {e}")
+        finally:
+            with _LOCK:
+                _ENRICHING_KEYS.discard(ekey)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return True
+
+
 def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
     """
-    Stale-While-Revalidate: return this user's requested batch immediately (<30ms).
-    If the cache is from a previous Beijing day, trigger a background reset refresh automatically!
+    Stale-While-Revalidate: return this user's requested batch immediately (<30ms, ZERO network blocking!).
+    Any live Gemini hooks, Unsplash upgrades, or midnight refreshes run purely in background threads.
     """
     m = normalize_mode(mode)
     today = beijing_today_str()
@@ -451,13 +502,18 @@ def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
     batches = _normalize_cache_batches(cache)
     if batches and len(batches[0].get("articles", [])) >= 1:
         payload = _select_batch_payload(cache, batch)
-        # Backfill editorial covers, purge legacy clichés & unify 150-WPM duration seamlessly
+        # Instant local-only pass (<5ms): normalize 150-WPM duration, purge clichés, apply cached hooks/covers
         try:
-            if attach_covers_to_articles(payload["articles"], allow_live_api=bool(has_live_photo_api() or has_llm_hook_api())):
+            if attach_covers_to_articles(payload["articles"], allow_live_api=False):
                 with _LOCK:
                     _save_json(cpath, cache)
         except Exception as e:
-            print(f"[covers:{m}] backfill warn: {e}")
+            print(f"[covers:{m}] local backfill warn: {e}")
+
+        enriching = False
+        if needs_live_enrichment(payload["articles"]):
+            enriching = _trigger_bg_enrichment(m, payload.get("batch_num", 1))
+
         needs_bg = (cache.get("beijing_date") != today) or (len(batches[0].get("articles", [])) < 6)
         if needs_bg and not already_refreshing:
             threading.Thread(
@@ -466,18 +522,21 @@ def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
                 daemon=True,
             ).start()
             return payload, True
-        return payload, already_refreshing
+        return payload, (already_refreshing or enriching)
 
     fresh = refresh_daily_articles(force=True, mode=m, reset_day=True)
     fresh_cache = fresh.get("_cache") if isinstance(fresh, dict) and "_cache" in fresh else fresh
     payload = _select_batch_payload(fresh_cache, 1)
     try:
-        if attach_covers_to_articles(payload["articles"], allow_live_api=bool(has_live_photo_api() or has_llm_hook_api())):
+        if attach_covers_to_articles(payload["articles"], allow_live_api=False):
             with _LOCK:
                 _save_json(cpath, fresh_cache)
     except Exception as e:
-        print(f"[covers:{m}] fresh backfill warn: {e}")
-    return payload, False
+        print(f"[covers:{m}] fresh local backfill warn: {e}")
+    enriching = False
+    if needs_live_enrichment(payload["articles"]):
+        enriching = _trigger_bg_enrichment(m, payload.get("batch_num", 1))
+    return payload, enriching
 
 
 def refresh_daily_articles(
@@ -874,7 +933,10 @@ class IELTSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
-            self._send_json({"status": "ok", "beijing_now": beijing_now().strftime("%Y-%m-%d %H:%M:%S")})
+            resp = {"status": "ok", "beijing_now": beijing_now().strftime("%Y-%m-%d %H:%M:%S")}
+            if (qs.get("diag") or [""])[0] in ("1", "true"):
+                resp["diag"] = get_hook_diagnostics()
+            self._send_json(resp)
             return
 
         if path == "/api/stats":
@@ -1079,11 +1141,13 @@ class IELTSHandler(BaseHTTPRequestHandler):
                 res = refresh_daily_articles(force=True, mode=m, current_batch=cur_batch, reset_day=False)
                 batch_data = _select_batch_payload(res["_cache"], res["_selected_batch"])
                 try:
-                    if attach_covers_to_articles(batch_data["articles"], allow_live_api=bool(has_live_photo_api() or has_llm_hook_api())):
+                    if attach_covers_to_articles(batch_data["articles"], allow_live_api=False):
                         with _LOCK:
                             _save_json(_daily_cache_path(m), res["_cache"])
                 except Exception as e:
-                    print(f"[covers:{m}] refresh backfill warn: {e}")
+                    print(f"[covers:{m}] refresh local backfill warn: {e}")
+                if needs_live_enrichment(batch_data["articles"]):
+                    _trigger_bg_enrichment(m, batch_data.get("batch_num", 1))
                 st = get_user_state()
                 self._send_json({
                     "mode": m,

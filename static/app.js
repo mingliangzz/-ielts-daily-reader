@@ -585,7 +585,7 @@ async function loadLexicon(mode = state.activeMode) {
   }
 }
 
-async function loadDailyArticles(mode = state.activeMode) {
+async function loadDailyArticles(mode = state.activeMode, _pollAttempt = 0) {
   try {
     const userBatch = _getUserBatch(mode);
     const res = await fetch(`/api/daily?mode=${encodeURIComponent(mode)}&batch=${userBatch}`);
@@ -593,10 +593,37 @@ async function loadDailyArticles(mode = state.activeMode) {
     if (data.error) throw new Error(data.error);
     state.modePayloads[mode] = data;
     if (mode === state.activeMode) {
-      applyDailyPayload(data);
+      if (_pollAttempt === 0) {
+        applyDailyPayload(data);
+      } else {
+        // Silent hot-swap of freshly generated Gemini Chinese hooks / reading questions without resetting user reading position!
+        const prevId = state.activeArticleId;
+        state.articles = data.articles || state.articles;
+        renderArticleList();
+        renderDiscoveryView();
+        renderSlimBriefBar();
+        if (prevId && state.articles.some((a) => a.id === prevId) && state.activeView === "studio") {
+          const curArt = getActiveArticle();
+          const heroHook = document.querySelector(".article-cn-hook");
+          if (curArt && curArt.cn_hook && !heroHook) {
+            renderReaderView();
+          }
+        }
+      }
+      // If backend is still enriching Gemini hooks in the background, silently re-check once after 3.5s & 7.5s
+      if (data.refreshing && _pollAttempt < 2) {
+        clearTimeout(state._enrichPollTimer);
+        state._enrichPollTimer = setTimeout(() => {
+          if (state.activeMode === mode) {
+            loadDailyArticles(mode, _pollAttempt + 1);
+          }
+        }, _pollAttempt === 0 ? 3500 : 5000);
+      }
     }
   } catch (e) {
-    $("articleList").innerHTML = `<div class="loading-state">加载失败：${escapeHtml(e.message)}<br><br><button class="btn btn-primary" onclick="loadDailyArticles()">重试</button></div>`;
+    if (_pollAttempt === 0) {
+      $("articleList").innerHTML = `<div class="loading-state">加载失败：${escapeHtml(e.message)}<br><br><button class="btn btn-primary" onclick="loadDailyArticles()">重试</button></div>`;
+    }
   }
 }
 

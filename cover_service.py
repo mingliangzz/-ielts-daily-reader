@@ -158,6 +158,40 @@ def has_llm_hook_api() -> bool:
     )
 
 
+_LAST_GEMINI_STATUS = {"ok": None, "endpoint": "", "model": "", "detail": "not_called_yet", "ts": 0}
+
+
+def get_hook_diagnostics() -> dict:
+    """Safe diagnostics (never exposes full API keys) for /api/health?diag=1."""
+    gk = get_gemini_api_key()
+    return {
+        "gemini_key_set": bool(gk),
+        "gemini_key_prefix": (gk[:3] + "...") if len(gk) >= 3 else "",
+        "unsplash_key_set": bool(get_unsplash_access_key()),
+        "last_gemini": dict(_LAST_GEMINI_STATUS),
+    }
+
+
+def needs_live_enrichment(articles: list) -> bool:
+    """True when any article still needs live Gemini hooks/questions or live photo upgrade."""
+    if not articles:
+        return False
+    want_llm = has_llm_hook_api()
+    want_photo = has_live_photo_api()
+    for a in articles:
+        slug = _extract_curated_slug(a.get("url") or "")
+        if not slug:
+            hsrc = a.get("hook_source") or ""
+            hook = (a.get("cn_hook") or "").strip()
+            if not hook or _is_cliche_hook(hook):
+                return True
+            if want_llm and hsrc not in ("gemini_llm", "llm"):
+                return True
+            if want_photo and (a.get("cover_source") or "") in ("pexels_pool", "openverse_cc0", ""):
+                return True
+    return False
+
+
 def _is_cliche_hook(text: str) -> bool:
     return bool(text and _CLICHE_HOOK_RE.search(text))
 
@@ -733,50 +767,84 @@ def _call_llm_batch_hooks(items: list) -> dict:
     raw_text = ""
     gemini_key = get_gemini_api_key()
     if gemini_key:
-        # Support AIza... (classic AI Studio), AQ... (new AI Studio auth key), AND AQ... (Vertex AI Express Mode)
+        # Support AIza... (AI Studio), AQ... (new AI Studio auth key), AND AQ... (Vertex AI Express Mode)
         endpoints = [
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
+            ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
+            ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
         ]
         if gemini_key.startswith("AQ."):
-            # Try AI Studio first; if rejected (401/403/400), auto-fallback to Vertex AI Express Mode seamlessly
+            # Vertex AI Express Mode mints AQ. keys too — try AI Studio first, then Vertex Express immediately on 400/401/403
             endpoints = [
-                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
+                ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
+                ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
             ]
-        for ep_tpl in endpoints:
+        last_err = ""
+        for ep_name, ep_tpl in endpoints:
             if raw_text:
                 break
-            for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
                 try:
-                    r = requests.post(
-                        ep_tpl.format(model=model),
-                        headers={
+                    gen_cfg = {
+                        "temperature": 0.45,
+                        "responseMimeType": "application/json",
+                    }
+                    # CRITICAL: Disable hidden thinking on 2.5 models so 10-article batch finishes in ~1.5s instead of 20s+!
+                    if model.startswith("gemini-2.5"):
+                        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                    req_kwargs = {
+                        "headers": {
                             "x-goog-api-key": gemini_key,
                             "Content-Type": "application/json",
                         },
-                        json={
+                        "json": {
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                            "generationConfig": {
-                                "temperature": 0.45,
-                                "responseMimeType": "application/json",
-                            },
+                            "generationConfig": gen_cfg,
                         },
-                        timeout=18.0,
-                    )
+                        "timeout": 12.0,
+                    }
+                    if ep_name == "vertex_express":
+                        req_kwargs["params"] = {"key": gemini_key}
+                    r = requests.post(ep_tpl.format(model=model), **req_kwargs)
                     if r.ok:
                         cands = (r.json().get("candidates") or [])
                         if cands:
                             parts = ((cands[0].get("content") or {}).get("parts") or [])
-                            raw_text = "".join(p.get("text", "") for p in parts).strip()
+                            raw_text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
                             if raw_text:
+                                _LAST_GEMINI_STATUS.update({
+                                    "ok": True,
+                                    "endpoint": ep_name,
+                                    "model": model,
+                                    "detail": f"ok ({len(raw_text)} chars)",
+                                    "ts": int(time.time()),
+                                })
                                 break
                     else:
-                        print(f"[hooks:gemini:{model}] HTTP {r.status_code}: {(r.text or '')[:140]}")
-                        if r.status_code in (401, 403):
-                            break  # switch immediately to the alternate endpoint
+                        snippet = (r.text or "").replace("\n", " ")[:180]
+                        last_err = f"{ep_name}/{model} HTTP {r.status_code}: {snippet}"
+                        print(f"[hooks:gemini] {last_err}")
+                        _LAST_GEMINI_STATUS.update({
+                            "ok": False,
+                            "endpoint": ep_name,
+                            "model": model,
+                            "detail": last_err,
+                            "ts": int(time.time()),
+                        })
+                        if r.status_code in (400, 401, 403):
+                            # Key rejected by this endpoint (or thinkingConfig rejected) -> if auth/key error, switch endpoint!
+                            if "thinking" in snippet.lower():
+                                continue
+                            break
                 except Exception as e:
-                    print(f"[hooks:gemini:{model}] err: {type(e).__name__}: {e}")
+                    last_err = f"{ep_name}/{model} {type(e).__name__}: {str(e)[:120]}"
+                    print(f"[hooks:gemini] {last_err}")
+                    _LAST_GEMINI_STATUS.update({
+                        "ok": False,
+                        "endpoint": ep_name,
+                        "model": model,
+                        "detail": last_err,
+                        "ts": int(time.time()),
+                    })
 
     if not raw_text:
         ds_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
@@ -839,9 +907,34 @@ def _call_llm_batch_hooks(items: list) -> dict:
     return out
 
 
+def _translate_titles_batch_edge(titles: list) -> list:
+    """Translate up to 12 English headlines in ONE fast Edge Translate POST (~0.4s total!)."""
+    if not titles:
+        return []
+    try:
+        r = requests.post(
+            "https://edge.microsoft.com/translate/translatetext",
+            params={"from": "en", "to": "zh-Hans"},
+            json=[(" ".join((t or "").split()))[:200] for t in titles],
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=5.0,
+        )
+        if r.ok:
+            arr = r.json()
+            if isinstance(arr, list) and len(arr) == len(titles):
+                out = []
+                for item in arr:
+                    tr = (item.get("translations") or [{}])[0].get("text", "").strip()
+                    out.append(tr)
+                return out
+    except Exception:
+        pass
+    return [""] * len(titles)
+
+
 def _translate_title_clean(title: str) -> str:
     """
-    Zero-cliché dual-engine faithful translation of the actual English headline.
+    Zero-cliché fast faithful translation of the actual English headline.
     NEVER returns generic category templates — returns "" if all engines fail so UI shows real English title!
     """
     clean = " ".join((title or "").strip().split())
@@ -854,29 +947,46 @@ def _translate_title_clean(title: str) -> str:
         return cached
 
     zh = ""
-    # Engine 1: Google Translate GTX (fast, accurate for English news headlines)
+    # Engine 1: Microsoft Edge Translate (fast & reliable from cloud IPs)
     try:
-        r = requests.get(
-            "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "en", "tl": "zh-CN", "dt": "t", "q": clean[:200]},
+        r0 = requests.post(
+            "https://edge.microsoft.com/translate/translatetext",
+            params={"from": "en", "to": "zh-Hans"},
+            json=[clean[:200]],
             headers={"User-Agent": "Mozilla/5.0"},
-            timeout=5.5,
+            timeout=3.0,
         )
-        if r.ok:
-            data = r.json()
-            if isinstance(data, list) and data and isinstance(data[0], list):
-                zh = "".join(seg[0] for seg in data[0] if isinstance(seg, list) and seg and seg[0]).strip()
+        if r0.ok:
+            arr0 = r0.json()
+            if isinstance(arr0, list) and arr0 and arr0[0].get("translations"):
+                zh = arr0[0]["translations"][0].get("text", "").strip()
     except Exception:
         zh = ""
 
-    # Engine 2: MyMemory free translation fallback
+    # Engine 2: Google Translate GTX
+    if not zh or len(zh) < 5:
+        try:
+            r = requests.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={"client": "gtx", "sl": "en", "tl": "zh-CN", "dt": "t", "q": clean[:200]},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=3.0,
+            )
+            if r.ok:
+                data = r.json()
+                if isinstance(data, list) and data and isinstance(data[0], list):
+                    zh = "".join(seg[0] for seg in data[0] if isinstance(seg, list) and seg and seg[0]).strip()
+        except Exception:
+            zh = ""
+
+    # Engine 3: MyMemory free translation fallback
     if not zh or len(zh) < 5:
         try:
             r2 = requests.get(
                 "https://api.mymemory.translated.net/get",
                 params={"q": clean[:200], "langpair": "en|zh-CN"},
                 headers={"User-Agent": "Mozilla/5.0"},
-                timeout=6.0,
+                timeout=3.0,
             )
             if r2.ok:
                 cand = ((r2.json().get("responseData") or {}).get("translatedText") or "").strip()
@@ -1026,37 +1136,65 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
             a["mood_tags"] = _compute_mood_tags(a)
             changed = True
 
-    # 4. Run ONE fast Gemini batch call for all articles needing concrete hooks & reading questions
-    llm_results = _call_llm_batch_hooks(llm_todo) if (llm_todo and has_llm) else {}
-    for item in llm_todo:
-        idx = item["idx"]
-        a = articles[idx]
-        res = llm_results.get(idx)
-        if res:
-            a["cn_hook"] = res["cn_hook"]
-            a["short_cn_label"] = res["short_cn_label"]
-            a["reading_question"] = res["reading_question"]
-            a["hook_source"] = res["hook_source"]
-            with _COVER_LOCK:
-                if len(llm_cache) > 360:
-                    keys = list(llm_cache.keys())[-260:]
-                    hist["llm_hook_cache"] = {k: llm_cache[k] for k in keys}
-                hist["llm_hook_cache"][item["tkey"]] = res
-            changed = True
-        elif not a.get("cn_hook"):
-            # Zero-cliché dual-engine faithful translation of the REAL English headline!
-            zh = _translate_title_clean(a.get("title") or "")
-            if zh:
-                a["cn_hook"] = zh
-                a["short_cn_label"] = _make_short_cn_label(zh, (a.get("topic") or {}).get("name", ""))
-                a["hook_source"] = "translated"
+    # 4. Run ONE fast Gemini batch call (ONLY when allow_live_api=True; zero network calls when allow_live_api=False!)
+    if allow_live_api and llm_todo:
+        llm_results = _call_llm_batch_hooks(llm_todo) if has_llm else {}
+        fallback_items = []
+        for item in llm_todo:
+            idx = item["idx"]
+            a = articles[idx]
+            res = llm_results.get(idx)
+            if res:
+                a["cn_hook"] = res["cn_hook"]
+                a["short_cn_label"] = res["short_cn_label"]
+                a["reading_question"] = res["reading_question"]
+                a["hook_source"] = res["hook_source"]
+                with _COVER_LOCK:
+                    if len(llm_cache) > 360:
+                        keys = list(llm_cache.keys())[-260:]
+                        hist["llm_hook_cache"] = {k: llm_cache[k] for k in keys}
+                    hist["llm_hook_cache"][item["tkey"]] = res
                 changed = True
-            else:
-                # Never store fake template copy: show clean English title & mark pending
-                a["cn_hook"] = ""
-                a["short_cn_label"] = " ".join((a.get("title") or "").split()[:3])[:14]
-                a["hook_source"] = "pending"
-                changed = True
+            elif not a.get("cn_hook"):
+                fallback_items.append(item)
+
+        # Fast 1-shot Edge Translate batch fallback (~0.4s for ALL remaining titles at once!)
+        if fallback_items:
+            batch_zhs = _translate_titles_batch_edge([it["title"] for it in fallback_items])
+            for it, bzh in zip(fallback_items, batch_zhs):
+                a = articles[it["idx"]]
+                zh = bzh.strip(" \"'“”") if (bzh and len(bzh) >= 5 and not _is_cliche_hook(bzh)) else ""
+                if not zh:
+                    zh = _translate_title_clean(it["title"])
+                if zh:
+                    if len(zh) > 38:
+                        zh = zh[:36].rstrip("，,、：:") + "…"
+                    a["cn_hook"] = zh
+                    a["short_cn_label"] = _make_short_cn_label(zh, (a.get("topic") or {}).get("name", ""))
+                    a["hook_source"] = "translated"
+                    changed = True
+                else:
+                    a["cn_hook"] = ""
+                    a["short_cn_label"] = " ".join((a.get("title") or "").split()[:3])[:14]
+                    a["hook_source"] = "pending"
+                    changed = True
+    elif not allow_live_api and llm_todo:
+        # Instant cache-only lookup (0ms, zero network)
+        hc = hist.get("hook_cache") or {}
+        for item in llm_todo:
+            a = articles[item["idx"]]
+            if not a.get("cn_hook"):
+                clean = " ".join((item["title"] or "").strip().split())
+                hkey = hashlib.md5(clean.encode("utf-8")).hexdigest()[:12]
+                cached_zh = hc.get(hkey)
+                if isinstance(cached_zh, str) and cached_zh and not _is_cliche_hook(cached_zh):
+                    a["cn_hook"] = cached_zh
+                    a["short_cn_label"] = _make_short_cn_label(cached_zh, (a.get("topic") or {}).get("name", ""))
+                    a["hook_source"] = "translated"
+                    changed = True
+                elif not a.get("short_cn_label"):
+                    a["short_cn_label"] = " ".join(clean.split()[:3])[:14]
+                    changed = True
 
     if changed:
         _save_history()

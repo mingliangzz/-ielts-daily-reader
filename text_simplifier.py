@@ -413,27 +413,38 @@ def _try_llm_simplify(title: str, paragraphs: list, level: str):
     gemini_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if gemini_key:
         endpoints = [
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
+            ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
+            ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
         ]
-        for ep_tpl in endpoints:
-            for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        for ep_name, ep_tpl in endpoints:
+            for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
                 try:
-                    r = requests.post(
-                        ep_tpl.format(model=model),
-                        headers={
+                    gen_cfg = {"temperature": 0.35}
+                    if model.startswith("gemini-2.5"):
+                        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                    req_kwargs = {
+                        "headers": {
                             "x-goog-api-key": gemini_key,
                             "Content-Type": "application/json",
                         },
-                        json={"contents": [{"role": "user", "parts": [{"text": prompt}]}]},
-                        timeout=25,
-                    )
+                        "json": {
+                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "generationConfig": gen_cfg,
+                        },
+                        "timeout": 18,
+                    }
+                    if ep_name == "vertex_express":
+                        req_kwargs["params"] = {"key": gemini_key}
+                    r = requests.post(ep_tpl.format(model=model), **req_kwargs)
                     if r.ok:
-                        txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        parts = r.json()["candidates"][0]["content"]["parts"]
+                        txt = "".join(p.get("text", "") for p in parts if not p.get("thought"))
                         parsed = _parse_numbered_paragraphs(txt, len(paragraphs))
                         if parsed:
                             return parsed, "AI 大模型实时改写 (Gemini)"
-                    elif r.status_code in (401, 403):
+                    elif r.status_code in (400, 401, 403):
+                        if "thinking" in (r.text or "").lower():
+                            continue
                         break  # switch to alternate endpoint immediately
                 except Exception:
                     pass
