@@ -53,39 +53,113 @@ CURATED_CULTURE_SLUGS = {
     "guochao": "当代博物馆国潮美学 · YasiReading",
 }
 
-# Hand-crafted curiosity hooks & ultra-concise chip labels for all 16 Chinese Traditional Culture essays
+# Hand-crafted (curiosity_hook, short_chip_label, reading_question) for all 16 Chinese Traditional Culture essays
 CURATED_CULTURE_HOOKS = {
-    "solar-terms": ("为什么两千年前的二十四节气，至今仍在指导现代生态生活？", "二十四节气"),
-    "porcelain": ("为什么景德镇的钴蓝青花瓷历经千年依然改写着世界审美？", "景德镇青花瓷"),
-    "tea-culture": ("一片东方树叶如何演化出风靡全球的慢生活与茶道哲学？", "中国茶道哲学"),
-    "gardens": ("不用一颗铁钉、借景入窗：苏州古典园林藏着怎样的生态智慧？", "苏州古典园林"),
-    "dunhuang": ("面对风沙侵蚀，数字扫描如何让敦煌莫高窟壁画跨越千年永生？", "数字敦煌壁画"),
-    "calligraphy": ("在键盘与触屏时代，为什么练毛笔书法反而让现代人大脑更平静？", "中国书法笔墨"),
-    "embroidery": ("一根丝线劈成六十四缕：年轻传承人如何把苏绣带向世界秀场？", "非遗苏绣技艺"),
-    "tcm": ("从青蒿素诺奖到临床合作：中医药整体观如何与现代医学互补？", "中医药与科学"),
-    "spring-festival": ("正式列入世界非遗：春节习俗为何能跨越国界连接全球共鸣？", "春节申遗习俗"),
-    "opera": ("一桌二椅演尽千山万水：京剧与昆曲的写意美学为何迷倒年轻人？", "京剧昆曲美学"),
-    "dujiangyan": ("2200 年前的都江堰，为何不筑大坝也能自动分洪排沙？", "都江堰无坝治水"),
-    "characters": ("四大古文字为何唯独汉字延续三千年不断？从甲骨文读懂中华基因", "甲骨文与汉字"),
-    "bamboo": ("生长极快又能固碳：东方翠竹为何成为替代塑料的未来绿色材料？", "竹子替代塑料"),
-    "folk-art": ("电影发明前的古老动画：中国皮影戏与剪纸藏着怎样的民间魔力？", "皮影与剪纸艺术"),
-    "philosophy": ("和而不同、顺势而为：两千年前的儒道智慧如何治愈现代焦虑？", "儒道东方哲思"),
-    "guochao": ("博物馆盲盒与宋韵美学：Z世代如何用“国潮”重新讲述中国故事？", "博物馆与国潮"),
+    "solar-terms": (
+        "两千年前的二十四节气，为何至今仍在影响现代生活？",
+        "二十四节气",
+        "古人如何仅靠观测太阳与物候，就定出精准沿用两千年的二十四节气？",
+    ),
+    "porcelain": (
+        "景德镇的钴蓝青花瓷，凭什么历经千年改写世界审美？",
+        "景德镇青花瓷",
+        "景德镇匠人如何靠高岭土与 1300℃ 窑火，让“china”成为瓷器的代名词？",
+    ),
+    "tea-culture": (
+        "一片东方树叶，如何演化出风靡全球的慢生活与茶道？",
+        "中国茶道哲学",
+        "从炒青控温到“叩指谢茶”，中国茶道究竟藏着怎样的待客与身心哲学？",
+    ),
+    "gardens": (
+        "不用一颗铁钉、借景入窗：苏州园林藏着什么建筑魔法？",
+        "苏州古典园林",
+        "苏州园林怎样用“借景”和无钉榫卯，在闹市小院里造出抗震又降温的山水？",
+    ),
+    "dunhuang": (
+        "面对千年风沙侵蚀，数字扫描如何让敦煌壁画获得永生？",
+        "数字敦煌壁画",
+        "游客呼出的二氧化碳都在威胁壁画，“数字敦煌”如何平衡开放与永久保护？",
+    ),
+    "calligraphy": (
+        "键盘与触屏时代，为什么练毛笔书法反而让大脑更平静？",
+        "中国书法笔墨",
+        "现代神经科学发现了什么证据，能解释为什么一笔一画写毛笔字能治愈焦虑？",
+    ),
+    "embroidery": (
+        "一根丝线劈成六十四缕：年轻传承人如何把苏绣送上国际秀场？",
+        "非遗苏绣技艺",
+        "一度面临失传的手工刺绣，是如何通过乡村合作社重新打入巴黎时装周的？",
+    ),
+    "tcm": (
+        "从青蒿素诺奖到临床合作：中医药整体观如何对话现代医学？",
+        "中医药与科学",
+        "屠呦呦从哪本四世纪古籍中获得灵感，又是如何用现代科学验证中草药价值的？",
+    ),
+    "spring-festival": (
+        "正式列入世界非遗：春节习俗为何能跨越国界引发全球共鸣？",
+        "春节申遗习俗",
+        "从年夜饭的谐音寓意到年轻人穿马面裙逛庙会，春节习俗正在发生哪些新变化？",
+    ),
+    "opera": (
+        "一桌二椅演尽千山万水：京剧与昆曲为何重新迷倒年轻人？",
+        "京剧昆曲美学",
+        "几乎空无一物的舞台上，戏曲演员如何仅凭一根马鞭与水袖让观众脑补出千山万水？",
+    ),
+    "dujiangyan": (
+        "2200 年前的都江堰，为何不筑大坝也能自动分洪排沙？",
+        "都江堰无坝治水",
+        "李冰父子设计的“鱼嘴”为何能在旱季引水、汛期自动冲走八成泥沙？",
+    ),
+    "characters": (
+        "四大古文字为何唯独汉字延续三千年不断？从甲骨文找答案",
+        "甲骨文与汉字",
+        "口音千差万别的南北地区，当年为何能靠同一套汉字保持三千年文化凝聚力？",
+    ),
+    "bamboo": (
+        "生长极快又能固碳：竹子为何成为替代塑料的超级绿色材料？",
+        "竹子替代塑料",
+        "本质上是“巨型草本”的竹子，为何比普通木材更能固碳并做成风机叶片？",
+    ),
+    "folk-art": (
+        "电影发明前的古老动画：中国皮影戏与剪纸藏着什么魔力？",
+        "皮影与剪纸艺术",
+        "一张驴皮如何经过数十把刻刀变成十一个关节灵活舞动的“古代电影主角”？",
+    ),
+    "philosophy": (
+        "和而不同、顺势而为：儒道两家智慧如何回应现代职场焦虑？",
+        "儒道东方哲思",
+        "道家常被误解为“躺平”的“无为”，在现代心理学与管理学眼里究竟意味着什么？",
+    ),
+    "guochao": (
+        "博物馆盲盒与宋韵美学：Z世代为何把“国潮”玩成了日常？",
+        "博物馆与国潮",
+        "现在的年轻消费者早已不买“贴标签式复古”的账，真正打动他们的国潮凭什么出圈？",
+    ),
 }
 
-TOPIC_HOOK_FALLBACKS = {
-    "tech": "前沿科技最新突破：一文看懂正在改变未来的关键技术趋势",
-    "ecology": "地球气候与自然生态深度观察：揭秘鲜为人知的环境演变密码",
-    "biology": "生命科学与自然界奇妙发现：颠覆直觉的生物演化新视角",
-    "health": "前沿医学与大脑健康新研究：科学解析影响身心状态的关键机制",
-    "history": "穿越时空的考古与文明解码：重新认识被历史尘封的惊人细节",
-    "education": "思维、学习与认知科学洞察：看懂高效大脑背后的底层逻辑",
-    "business": "全球商业与职场新风向：读懂经济变局与高效工作的核心规律",
-    "urban": "现代城市、建筑与居住美学：探索更宜居未来空间的巧妙设计",
-    "culture": "全球文化与艺术思潮精读：从深度外刊视角读懂当代审美演进",
-    "agriculture": "未来农业、食物与生态循环：看人类如何更聪明地与自然共生",
-    "cn_culture": "用英语讲好中国故事：深度精读东方传统文化与非遗当代新生",
-}
+# Detect & automatically purge legacy generic marketing-style cliché strings from older caches
+_CLICHE_HOOK_RE = re.compile(
+    r"(深度观察|揭秘鲜为人知|一文看懂|最新突破|演变密码|新风向|底层逻辑|奇妙发现|"
+    r"科学解析影响|惊人细节|当代审美演进|全球文化与艺术思潮|未来农业、食物与生态循环|"
+    r"用英语讲好中国故事：深度精读|居住美学|探索更宜居|巧妙设计|文明解码|尘封的惊人|"
+    r"关键技术趋势|深度透视|全景解读|全球商业与社会|未来生活与)"
+)
+
+
+def get_gemini_api_key() -> str:
+    return (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+
+
+def has_llm_hook_api() -> bool:
+    return bool(
+        get_gemini_api_key()
+        or (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+        or (os.environ.get("OPENAI_API_KEY") or "").strip()
+    )
+
+
+def _is_cliche_hook(text: str) -> bool:
+    return bool(text and _CLICHE_HOOK_RE.search(text))
 
 # Verified landscape, zero-red, royalty-free Pexels CDN editorial photo pool (HTTP 200 & RGB checked)
 VERIFIED_PEXELS_POOL = {
@@ -609,24 +683,163 @@ def resolve_cover_for_article(article: dict, batch_used_urls: set = None, allow_
     return picked
 
 
-def _translate_title_to_cn_hook(title: str, topic_id: str = "tech") -> str:
-    """Fast, cached Chinese editorial summary hook for live English headlines (graceful offline fallback)."""
+def _extract_lead_snippet(article: dict) -> str:
+    """Extract first 1-2 clean sentences from an article to give the LLM concrete context."""
+    paras = article.get("paragraphs") or []
+    first = ""
+    if paras:
+        p0 = paras[0]
+        first = p0.get("raw", "") if isinstance(p0, dict) else str(p0)
+    if not first:
+        first = article.get("excerpt_summary") or ""
+    clean = " ".join(first.strip().split())
+    return clean[:320]
+
+
+def _call_llm_batch_hooks(items: list) -> dict:
+    """
+    Generate crisp, concrete, zero-cliché magazine Chinese curiosity hooks + short chip labels
+    + '带着问题读' reading questions for a whole batch (up to 10 articles) in ONE single fast API call!
+    Primary: Google Gemini Flash (GEMINI_API_KEY, free tier).
+    Fallbacks: DeepSeek / OpenAI-compatible key if configured.
+    Returns dict: { idx_str: {cn_hook, short_cn_label, reading_question} }
+    """
+    if not items:
+        return {}
+
+    payload_lines = []
+    for it in items:
+        payload_lines.append({
+            "idx": it["idx"],
+            "title": it["title"][:200],
+            "lead": it["lead"][:280],
+        })
+
+    prompt = (
+        "你是顶级中文外刊主编（类似《经济学人》商论 / 财新 / Apple News 编辑部）。\n"
+        "请根据下面每篇英文外刊的【原标题】和【首段摘要】，为每一篇精准撰写 3 个中文字段，输出严格 JSON 数组：\n"
+        "1. `cn_hook`（15～24个汉字）：具体、有戏剧张力与信息量的中文标题钩子，必须写出具体主体、反常识冲突或关键发现；"
+        "参考优秀范例：\n"
+        "  - 原题: Doctors fear AI could hurt patients, but they're still training it -> 「医生明知 AI 可能害了病人，为何还在拼命喂数据训练它？」\n"
+        "  - 原题: Goodbye plastic? Scientists grow a supermaterial that rivals metal -> 「告别塑料？科学家“种”出强度堪比金属的超级材料」\n"
+        "  - 【严禁出现】深度观察、揭秘、一文看懂、最新突破、密码、前沿趋势、干货、带你了解、令人震惊 等一切营销号套话！\n"
+        "2. `short_cn_label`（5～8个汉字）：具体事件短签，用于顶部导读胶囊（如：AI 医疗风险、种出金属级材料、墨西哥毒垃圾）。\n"
+        "3. `reading_question`（18～32个汉字）：一句“带着问题读”的具体探索提问，引导读者立刻去正文找答案（如：科学家到底用了什么生物原料，才造出比金属还硬的环保材料？）。\n\n"
+        "输出格式必须是纯 JSON 数组，每个元素包含 idx, cn_hook, short_cn_label, reading_question 四个键，不要任何 markdown 代码块或额外解释。\n"
+        "输入文章列表：\n"
+        + json.dumps(payload_lines, ensure_ascii=False)
+    )
+
+    raw_text = ""
+    gemini_key = get_gemini_api_key()
+    if gemini_key:
+        for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": gemini_key},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.45,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                    timeout=18.0,
+                )
+                if r.ok:
+                    cands = (r.json().get("candidates") or [])
+                    if cands:
+                        parts = ((cands[0].get("content") or {}).get("parts") or [])
+                        raw_text = "".join(p.get("text", "") for p in parts).strip()
+                        if raw_text:
+                            break
+            except Exception as e:
+                print(f"[hooks:gemini:{model}] err: {type(e).__name__}: {e}")
+
+    if not raw_text:
+        ds_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+        oa_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+        api_key = ds_key or oa_key
+        if api_key:
+            base = (
+                "https://api.deepseek.com/v1/chat/completions"
+                if ds_key
+                else (os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions")
+            )
+            model = "deepseek-chat" if ds_key else os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+            try:
+                r = requests.post(
+                    base,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": model,
+                        "temperature": 0.45,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    timeout=18.0,
+                )
+                if r.ok:
+                    choices = r.json().get("choices") or []
+                    if choices:
+                        raw_text = ((choices[0].get("message") or {}).get("content") or "").strip()
+            except Exception as e:
+                print(f"[hooks:openai] err: {type(e).__name__}: {e}")
+
+    if not raw_text:
+        return {}
+
+    # Robust JSON extraction (strip accidental ```json fences if present)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
+    try:
+        arr = json.loads(cleaned)
+        if isinstance(arr, dict):
+            arr = arr.get("items") or arr.get("articles") or list(arr.values())
+        if not isinstance(arr, list):
+            return {}
+    except Exception:
+        return {}
+
+    out = {}
+    for row in arr:
+        if not isinstance(row, dict):
+            continue
+        idx = row.get("idx")
+        hook = str(row.get("cn_hook") or "").strip().strip("「」\"'“”")
+        short_lbl = str(row.get("short_cn_label") or "").strip().strip("「」\"'“”")
+        rq = str(row.get("reading_question") or "").strip().strip("「」\"'“”")
+        if idx is not None and hook and len(hook) >= 6 and not _is_cliche_hook(hook):
+            out[int(idx)] = {
+                "cn_hook": hook[:38],
+                "short_cn_label": (short_lbl or _make_short_cn_label(hook))[:10],
+                "reading_question": rq[:48],
+                "hook_source": "gemini_llm" if gemini_key else "llm",
+            }
+    return out
+
+
+def _translate_title_clean(title: str) -> str:
+    """
+    Zero-cliché dual-engine faithful translation of the actual English headline.
+    NEVER returns generic category templates — returns "" if all engines fail so UI shows real English title!
+    """
     clean = " ".join((title or "").strip().split())
     if not clean:
-        return TOPIC_HOOK_FALLBACKS.get(topic_id, TOPIC_HOOK_FALLBACKS["tech"])
+        return ""
     hkey = hashlib.md5(clean.encode("utf-8")).hexdigest()[:12]
     hist = _load_history()
     cached = (hist.get("hook_cache") or {}).get(hkey)
-    if cached:
+    if isinstance(cached, str) and cached and not _is_cliche_hook(cached):
         return cached
 
     zh = ""
+    # Engine 1: Google Translate GTX (fast, accurate for English news headlines)
     try:
         r = requests.get(
             "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "en", "tl": "zh-CN", "dt": "t", "q": clean[:180]},
+            params={"client": "gtx", "sl": "en", "tl": "zh-CN", "dt": "t", "q": clean[:200]},
             headers={"User-Agent": "Mozilla/5.0"},
-            timeout=2.8,
+            timeout=5.5,
         )
         if r.ok:
             data = r.json()
@@ -635,11 +848,26 @@ def _translate_title_to_cn_hook(title: str, topic_id: str = "tech") -> str:
     except Exception:
         zh = ""
 
-    if zh and len(zh) >= 6:
-        # Clean extra quotes/spaces and keep crisp magazine length
+    # Engine 2: MyMemory free translation fallback
+    if not zh or len(zh) < 5:
+        try:
+            r2 = requests.get(
+                "https://api.mymemory.translated.net/get",
+                params={"q": clean[:200], "langpair": "en|zh-CN"},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=6.0,
+            )
+            if r2.ok:
+                cand = ((r2.json().get("responseData") or {}).get("translatedText") or "").strip()
+                if cand and "MYMEMORY WARNING" not in cand.upper():
+                    zh = cand
+        except Exception:
+            zh = ""
+
+    if zh and len(zh) >= 5 and not _is_cliche_hook(zh):
         zh = re.sub(r"\s+", " ", zh).strip(" \"'“”")
-        if len(zh) > 42:
-            zh = zh[:40].rstrip("，,、：:") + "…"
+        if len(zh) > 38:
+            zh = zh[:36].rstrip("，,、：:") + "…"
         with _COVER_LOCK:
             hc = hist.setdefault("hook_cache", {})
             if len(hc) > 350:
@@ -647,18 +875,18 @@ def _translate_title_to_cn_hook(title: str, topic_id: str = "tech") -> str:
                 hist["hook_cache"] = {k: hc[k] for k in keys}
             hist["hook_cache"][hkey] = zh
         return zh
-    return TOPIC_HOOK_FALLBACKS.get(topic_id, TOPIC_HOOK_FALLBACKS["tech"])
+    return ""
 
 
 def _compute_mood_tags(article: dict) -> list:
     """Derive human-friendly curiosity & reading-duration tags for Discovery Hall filtering."""
     tags = []
     wc = int(article.get("word_count") or 600)
-    tmins = int(article.get("target_minutes") or 4)
+    tmins = max(2, round(wc / 150))
     tid = (article.get("topic") or {}).get("id") or "tech"
     tl = (article.get("title") or "").lower()
 
-    if wc <= 620 or tmins <= 3:
+    if wc <= 560 or tmins <= 3:
         tags.append("3分钟快读")
     if tid == "cn_culture" or "yasireading.com/article/" in (article.get("url") or ""):
         tags.append("东方文化")
@@ -678,7 +906,6 @@ def _make_short_cn_label(cn_hook: str, topic_name: str = "") -> str:
     s = re.sub(r"[？?！!。：:，,、\"“”]", " ", cn_hook or "").strip()
     parts = [p.strip() for p in s.split() if len(p.strip()) >= 3]
     if parts:
-        # Prefer first concise clause without question filler
         cand = re.sub(r"^(为什么|为何|如何|怎样|面对)", "", parts[0]).strip()
         if len(cand) >= 4:
             return cand[:9]
@@ -691,27 +918,42 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
     """
     Ensure every article in `articles` has:
       - a unique, topic-matched cover_url & cover_credit
-      - a Chinese curiosity hook (`cn_hook`), compact chip label (`short_cn_label`), and `mood_tags`
+      - unified comfortable 150-WPM `target_minutes`
+      - concrete, zero-cliché `cn_hook`, `short_cn_label`, `reading_question`, and `mood_tags`
+        (via 1-shot Gemini Flash batch editorial generation -> dual-engine headline translation fallback)
     Returns True if any article was updated (so caller can persist updated cache).
     """
     if not articles:
         return False
     changed = False
     batch_used = set()
-    has_key = bool(allow_live_api and has_live_photo_api())
+    has_photo_key = bool(allow_live_api and has_live_photo_api())
+    has_llm = bool(allow_live_api and has_llm_hook_api())
+    hist = _load_history()
+    llm_cache = hist.setdefault("llm_hook_cache", {})
 
-    for a in articles:
+    llm_todo = []  # articles needing Gemini batch hook & reading_question generation
+
+    for idx, a in enumerate(articles):
+        # 1. Unify comfortable 150 WPM reading duration across all pages & cached batches
+        wc = int(a.get("word_count") or 600)
+        friendly_mins = max(2, round(wc / 150))
+        if a.get("target_minutes") != friendly_mins:
+            a["target_minutes"] = friendly_mins
+            changed = True
+
+        # 2. Cover photo resolution
         existing_url = a.get("cover_url") or ""
         existing_src = a.get("cover_source") or ""
         slug = _extract_curated_slug(a.get("url") or "")
         is_curated_slug = bool(slug)
-        needs_resolve = (
+        needs_cover = (
             not existing_url
             or existing_url in batch_used
             or (is_curated_slug and not existing_url.startswith("/static/covers/"))
-            or (has_key and existing_src in ("pexels_pool", "openverse_cc0"))
+            or (has_photo_key and existing_src in ("pexels_pool", "openverse_cc0"))
         )
-        if not needs_resolve:
+        if not needs_cover:
             batch_used.add(existing_url)
         else:
             cov = resolve_cover_for_article(a, batch_used_urls=batch_used, allow_live_api=allow_live_api)
@@ -721,19 +963,79 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
             a["cover_source"] = cov.get("cover_source", "pexels_pool")
             changed = True
 
-        # Attach Chinese curiosity hook + compact chip label + mood tags for Discovery Hall
-        if not a.get("cn_hook") or not a.get("short_cn_label") or not a.get("mood_tags"):
-            if slug and slug in CURATED_CULTURE_HOOKS:
-                hook, short_lbl = CURATED_CULTURE_HOOKS[slug]
+        # 3. Editorial hook + reading_question resolution (PURGE any stale marketing clichés!)
+        cur_hook = a.get("cn_hook") or ""
+        cur_hsrc = a.get("hook_source") or ""
+        if _is_cliche_hook(cur_hook):
+            cur_hook = ""
+            a["cn_hook"] = ""
+            a["short_cn_label"] = ""
+            a["hook_source"] = "pending"
+            changed = True
+
+        if slug and slug in CURATED_CULTURE_HOOKS:
+            hook, short_lbl, rq = CURATED_CULTURE_HOOKS[slug]
+            if a.get("cn_hook") != hook or a.get("reading_question") != rq:
+                a["cn_hook"] = hook
+                a["short_cn_label"] = short_lbl
+                a["reading_question"] = rq
+                a["hook_source"] = "curated"
+                changed = True
+        else:
+            tkey = hashlib.md5((a.get("title") or "").strip().encode("utf-8")).hexdigest()[:12]
+            cached_llm = llm_cache.get(tkey)
+            if cached_llm and cached_llm.get("cn_hook") and not _is_cliche_hook(cached_llm["cn_hook"]):
+                if a.get("cn_hook") != cached_llm["cn_hook"] or not a.get("reading_question"):
+                    a["cn_hook"] = cached_llm["cn_hook"]
+                    a["short_cn_label"] = cached_llm.get("short_cn_label") or _make_short_cn_label(cached_llm["cn_hook"])
+                    a["reading_question"] = cached_llm.get("reading_question") or ""
+                    a["hook_source"] = cached_llm.get("hook_source", "gemini_llm")
+                    changed = True
             else:
-                tid = (a.get("topic") or {}).get("id") or "tech"
-                tname = (a.get("topic") or {}).get("name") or ""
-                hook = a.get("cn_hook") or _translate_title_to_cn_hook(a.get("title", ""), tid)
-                short_lbl = _make_short_cn_label(hook, tname)
-            a["cn_hook"] = hook
-            a["short_cn_label"] = short_lbl
+                needs_llm = (not cur_hook) or (has_llm and cur_hsrc not in ("gemini_llm", "llm"))
+                if needs_llm:
+                    llm_todo.append({
+                        "idx": idx,
+                        "tkey": tkey,
+                        "title": a.get("title") or "",
+                        "lead": _extract_lead_snippet(a),
+                    })
+
+        if not a.get("mood_tags"):
             a["mood_tags"] = _compute_mood_tags(a)
             changed = True
+
+    # 4. Run ONE fast Gemini batch call for all articles needing concrete hooks & reading questions
+    llm_results = _call_llm_batch_hooks(llm_todo) if (llm_todo and has_llm) else {}
+    for item in llm_todo:
+        idx = item["idx"]
+        a = articles[idx]
+        res = llm_results.get(idx)
+        if res:
+            a["cn_hook"] = res["cn_hook"]
+            a["short_cn_label"] = res["short_cn_label"]
+            a["reading_question"] = res["reading_question"]
+            a["hook_source"] = res["hook_source"]
+            with _COVER_LOCK:
+                if len(llm_cache) > 360:
+                    keys = list(llm_cache.keys())[-260:]
+                    hist["llm_hook_cache"] = {k: llm_cache[k] for k in keys}
+                hist["llm_hook_cache"][item["tkey"]] = res
+            changed = True
+        elif not a.get("cn_hook"):
+            # Zero-cliché dual-engine faithful translation of the REAL English headline!
+            zh = _translate_title_clean(a.get("title") or "")
+            if zh:
+                a["cn_hook"] = zh
+                a["short_cn_label"] = _make_short_cn_label(zh, (a.get("topic") or {}).get("name", ""))
+                a["hook_source"] = "translated"
+                changed = True
+            else:
+                # Never store fake template copy: show clean English title & mark pending
+                a["cn_hook"] = ""
+                a["short_cn_label"] = " ".join((a.get("title") or "").split()[:3])[:14]
+                a["hook_source"] = "pending"
+                changed = True
 
     if changed:
         _save_history()

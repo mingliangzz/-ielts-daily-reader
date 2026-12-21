@@ -819,8 +819,8 @@ def analyze_article(title: str, paragraphs: list, source_hint: str = "", mode: s
         else:
             band = "Band 6.5"
 
-    target_wpm = EXAM_MODES[exam_mode]["target_wpm"]
-    target_minutes = max(2, round(word_count / target_wpm))
+    # Unified comfortable Chinese-learner reading pace (~150 WPM) so all pages show friendly, consistent durations
+    target_minutes = max(2, round(word_count / 150))
 
     return {
         "mode": exam_mode,

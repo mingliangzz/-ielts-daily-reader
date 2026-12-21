@@ -243,6 +243,7 @@ const state = {
   highlightOn: true,
   focusMode: false,
   quizBlur: false,
+  vocabShowAll: false,
   fontSize: 18,
   activeLevel: "original",       // original | ielts65 | highschool | junior
   adaptedCache: {},              // `${aid}:${level}` -> adapted article object
@@ -401,19 +402,18 @@ function setActiveView(view) {
   const sBtn = $("navViewStudio");
   if (dBtn) dBtn.classList.toggle("active", v === "discovery");
   if (sBtn) sBtn.classList.toggle("active", v === "studio");
-  if (window.innerWidth <= 860) {
-    const mobKey = v === "discovery" ? "discovery" : (state.mobileView === "inspector" ? "inspector" : "reader");
-    document.querySelectorAll("#mobileTabbar .mob-tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.mobView === mobKey);
-    });
-  }
+  const mobKey = v === "discovery" ? "discovery" : (state.mobileView === "inspector" ? "inspector" : "reader");
+  document.querySelectorAll("#mobileTabbar .mob-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mobView === mobKey);
+  });
 }
 
 function _buildFusionCardHTML(a, variant = "standard") {
   const th = getTopicTheme(a.topic.id);
   const isDone = !!state.readArticles[a.id];
-  const hook = a.cn_hook || a.title;
-  const tmins = a.target_minutes || 4;
+  const hasCnHook = !!(a.cn_hook && a.cn_hook.trim());
+  const hook = hasCnHook ? a.cn_hook : a.title;
+  const tmins = a.target_minutes || Math.max(2, Math.round((a.word_count || 600) / 150));
   const topicShort = (a.topic.name || "").split("、")[0];
   const hasCover = !!a.cover_url;
   const imgTag = hasCover
@@ -440,9 +440,9 @@ function _buildFusionCardHTML(a, variant = "standard") {
           ${isDone ? `<span class="fc-done-badge">✓ 已读</span>` : ""}
         </div>
         <div class="fc-hook">${escapeHtml(hook)}</div>
-        ${variant !== "compact" ? `<div class="fc-en-sub">${escapeHtml(a.title)}</div>` : ""}
+        ${variant !== "compact" && hasCnHook ? `<div class="fc-en-sub">${escapeHtml(a.title)}</div>` : ""}
         <div class="fc-footer">
-          <span class="fc-meta">${a.word_count} 词 · ${tmins} 分钟${variant === "hero" ? ` · ${a.ielts_unique_vocab} 组核心词` : ""}</span>
+          <span class="fc-meta">约 ${tmins} 分钟 · ${a.word_count} 词</span>
           <div class="fc-actions">
             ${variant === "hero" || variant === "flagship" ? `<button class="fc-teaser-btn ${isPlaying ? "playing" : ""}" data-teaser-aid="${a.id}">${isPlaying ? "⏸ 导听中…" : "▶ 15s 导听"}</button>` : ""}
             ${variant === "hero" ? `<button class="fc-read-btn" data-open-aid="${a.id}">立即精读 →</button>` : ""}
@@ -540,7 +540,7 @@ function renderSlimBriefBar() {
       return `
         <button class="brief-chip ${isActive ? "active" : ""}" data-brief-aid="${a.id}" title="${escapeHtml(a.cn_hook || a.title)}">
           <span class="brief-dot" style="background:${th.accent};"></span>
-          <span>${escapeHtml(lbl)} · ${a.target_minutes || 4}min</span>
+          <span>${escapeHtml(lbl)} · ${a.target_minutes || Math.max(2, Math.round((a.word_count || 600) / 150))}min</span>
         </button>
       `;
     })
@@ -835,18 +835,21 @@ function _updateAudioBarUI(statusText = "") {
   const statusEl = $("fullAudioStatus");
   if (playBtn) {
     if (fullAudio.playing && !fullAudio.paused) {
-      playBtn.innerHTML = `<span>⏸ 暂停朗读</span>`;
+      playBtn.innerHTML = `<span>⏸ 暂停</span>`;
       playBtn.className = "btn btn-xs btn-active";
     } else if (fullAudio.playing && fullAudio.paused) {
-      playBtn.innerHTML = `<span>▶ 继续朗读</span>`;
+      playBtn.innerHTML = `<span>▶ 继续</span>`;
       playBtn.className = "btn btn-xs btn-topic";
     } else {
-      playBtn.innerHTML = `<span>🎧 全文朗读</span>`;
+      playBtn.innerHTML = `<span>▶ 朗读</span>`;
       playBtn.className = "btn btn-xs btn-topic";
     }
   }
   if (stopBtn) stopBtn.style.display = fullAudio.playing ? "inline-flex" : "none";
-  if (statusEl && statusText) statusEl.textContent = statusText;
+  if (statusEl) {
+    if (statusText) statusEl.textContent = statusText;
+    statusEl.style.display = fullAudio.playing && statusEl.textContent ? "inline" : "none";
+  }
 }
 
 function _highlightSpeakingPara(idx) {
@@ -1317,16 +1320,26 @@ function updateTimerUI(art) {
   const disp = $("timerDisplay");
   const wpmEl = $("wpmLive");
   const btn = $("timerToggleBtn");
+  const iconEl = $("timerIcon");
   if (!disp) return;
   disp.textContent = formatSec(state.timerSeconds);
-  if (state.timerSeconds >= 10 && art) {
-    const wpm = Math.round((art.word_count / state.timerSeconds) * 60);
-    wpmEl.textContent = `${wpm} WPM`;
-  } else {
-    wpmEl.textContent = `建议 ${art ? art.target_minutes : 4} 分钟`;
+  if (wpmEl) {
+    if (state.timerSeconds >= 10 && art) {
+      const wpm = Math.round((art.word_count / state.timerSeconds) * 60);
+      wpmEl.textContent = `${wpm} WPM`;
+      wpmEl.style.display = "inline";
+    } else {
+      wpmEl.textContent = "";
+      wpmEl.style.display = "none";
+    }
+  }
+  if (iconEl) {
+    iconEl.textContent = state.timerRunning ? "⏸" : "⏱";
   }
   if (btn) {
-    btn.textContent = state.timerRunning ? "暂停" : state.timerSeconds > 0 ? "继续" : "开始计时";
+    btn.classList.toggle("btn-active", state.timerRunning);
+    btn.classList.toggle("btn-ghost", !state.timerRunning);
+    btn.title = state.timerRunning ? "点击暂停计时" : state.timerSeconds > 0 ? "点击继续计时" : "点击开始阅读计时";
   }
 }
 
@@ -1416,7 +1429,14 @@ async function switchArticleDifficulty(level) {
 
   state.adapting = true;
   const statusEl = $("diffStatus");
+  const liveEl = $("urbLiveStatus");
+  const diffSel = $("diffLevelSelect");
   if (statusEl) statusEl.textContent = "正在智能改写降难中…";
+  if (liveEl) {
+    liveEl.style.display = "inline-flex";
+    liveEl.textContent = "改写中…";
+  }
+  if (diffSel) diffSel.disabled = true;
   document.querySelectorAll("[data-diff-level]").forEach((b) => (b.disabled = true));
 
   try {
@@ -1440,8 +1460,11 @@ async function switchArticleDifficulty(level) {
   } catch (e) {
     showToast("难度改写失败：" + e.message);
     if (statusEl) statusEl.textContent = "改写失败，请重试";
+    if (liveEl) liveEl.style.display = "none";
+    if (diffSel) diffSel.value = state.activeLevel;
   } finally {
     state.adapting = false;
+    if (diffSel) diffSel.disabled = false;
     document.querySelectorAll("[data-diff-level]").forEach((b) => (b.disabled = false));
   }
 }
@@ -1473,12 +1496,82 @@ function renderParagraphHTML(paraObj, idx) {
   `;
 }
 
+// Common everyday/high-school words & basic connectors excluded from "高分表达" warmup
+const BASIC_WARMUP_BLACKLIST = new Set([
+  "material", "materials", "property", "properties", "technique", "techniques",
+  "method", "methods", "process", "processes", "system", "systems", "factor", "factors",
+  "feature", "features", "research", "study", "studies", "data", "energy", "technology",
+  "environment", "problem", "problems", "result", "results", "effect", "effects",
+  "change", "changes", "increase", "decrease", "develop", "development", "important",
+  "significant", "different", "similar", "support", "provide", "include", "create",
+  "produce", "improve", "reduce", "require", "suggest", "affect", "involve", "remain",
+  "appear", "become", "combine", "measure", "replace", "prevent", "ensure", "enable",
+  "manage", "exist", "occur", "claim", "argue", "prove", "global", "modern", "social",
+  "public", "local", "national", "natural", "regular", "common", "major", "recent",
+  "likely", "possible", "impossible", "available", "effective", "specific", "complex", "potential",
+  "traditional", "cultural", "economic", "political", "medical", "scientific", "human",
+  "society", "community", "history", "century", "decade", "region", "source", "impact",
+  "evidence", "challenge", "solution", "benefit", "concept", "theory", "approach",
+  "strategy", "structure", "function", "pattern", "behavior", "response", "capacity",
+  "ability", "quality", "standard", "variety", "balance", "decline", "growth", "trend",
+  "issue", "policy", "industry", "economy", "market", "project", "program", "network",
+  "digital", "device", "surface", "species", "climate", "carbon", "planet", "health",
+  "disease", "patient", "doctor", "brain", "memory", "student", "teacher", "school",
+  "education", "language", "culture", "design", "building", "urban", "rural", "forest",
+  "ocean", "science", "scientist", "expert", "worker", "company", "government", "country",
+  "individual", "population", "generation", "temperature", "pressure", "level",
+  "simple", "basic", "normal", "serious", "positive", "negative", "physical", "mental",
+  "international", "current", "future", "early", "active", "strong", "reliable", "reliability",
+  "popular", "ordinary", "familiar", "however", "moreover", "therefore", "although", "whereas",
+  "while", "whether", "perhaps", "already", "within", "across", "among", "toward", "towards",
+  "beyond", "throughout", "actually", "recently", "finally", "clearly", "simply", "nearly",
+  "mainly", "mostly", "widely", "deeply", "highly", "strongly", "greatly", "easily", "directly",
+  "completely", "especially", "generally", "basically", "certainly", "probably", "possibly",
+  "obviously", "apparently", "gradually", "eventually", "immediately", "regularly", "normally",
+  "usually", "frequently", "constantly", "currently", "previously", "originally", "naturally",
+  "instead of", "break down", "according to", "such as", "in addition", "as well as",
+  "due to", "lead to", "result in", "in order to", "based on", "focus on", "depend on",
+  "deal with", "point out", "find out", "carry out", "turn out", "set up", "make up",
+  "take place", "at least", "in fact", "for example", "because of", "rather than",
+  "more than", "less than", "up to", "out of", "part of", "kind of", "sort of",
+]);
+
+function rankAdvancedVocab(vocabList) {
+  const list = Array.isArray(vocabList) ? vocabList : [];
+  const score = (v) => {
+    const surf = String(v.surface || "").toLowerCase().trim();
+    const hw = String(v.headword || "").toLowerCase().trim();
+    const isBasic = BASIC_WARMUP_BLACKLIST.has(surf) || BASIC_WARMUP_BLACKLIST.has(hw);
+    const words = surf.split(/\s+/).filter(Boolean);
+    const isMulti = words.length >= 2;
+    const isC1Phrase = isMulti && words.some((w) => w.length >= 7 && !BASIC_WARMUP_BLACKLIST.has(w));
+    let s = 0;
+    if (isBasic) s -= 80;
+    if (v.is_mode_core) s += 36;
+    if (isC1Phrase) s += 26;
+    else if (isMulti) s -= 6;
+    if (!isMulti && surf.length >= 11) s += 28;
+    else if (!isMulti && surf.length >= 9) s += 20;
+    else if (!isMulti && surf.length >= 7) s += 10;
+    else if (!isMulti && surf.length <= 5) s -= 12;
+    if (/(tion|sion|ment|ity|ous|ive|ize|ise|ate|ance|ence|ical|ology|graph|phile|cide|archy|pathy|morph|genic)$/.test(surf)) {
+      s += 8;
+    }
+    if ((v.freq || 2) >= 3) s += 6;
+    if (v.note && v.note.length > 6) s += 5;
+    if ((v.count || 1) <= 2) s += 4;
+    return s;
+  };
+  return [...list].sort((a, b) => score(b) - score(a));
+}
+
 function selectArticle(aid, switchToStudio = false) {
   stopFullArticleAudio(true);
   stopDiscoveryTeaser();
   hideSelectionPop();
   state.activeArticleId = aid;
   state.activeLevel = "original";
+  state.vocabShowAll = false;
   state._scrollMilestone50 = false;
   resetTimer();
   hideWordPopup();
@@ -1524,6 +1617,7 @@ function renderReaderView() {
   const prevRec = state.readArticles[art.id];
   const isDone = !!prevRec;
   const isAdapted = state.activeLevel !== "original";
+  const friendlyMins = art.target_minutes || Math.max(2, Math.round((art.word_count || 600) / 150));
 
   const hasCover = !!art.cover_url;
   const coverCreditHtml = art.cover_credit
@@ -1532,24 +1626,43 @@ function renderReaderView() {
       : `<span class="hero-credit">${escapeHtml(art.cover_credit)}</span>`
     : "";
 
-  // Pre-reading 3-word warmup strip (top 3 high-value words from this passage)
-  const warmupWords = (art.vocab || []).slice(0, 3);
-  const warmupHtml = warmupWords.length
-    ? `
+  // Pick 3 genuinely advanced C1/C2 words/phrases (excluding everyday basic words!)
+  const rankedVocab = rankAdvancedVocab(art.vocab || []);
+  const warmupWords = rankedVocab
+    .filter((v) => {
+      const s = String(v.surface || "").toLowerCase();
+      const h = String(v.headword || "").toLowerCase();
+      return !BASIC_WARMUP_BLACKLIST.has(s) && !BASIC_WARMUP_BLACKLIST.has(h);
+    })
+    .slice(0, 3);
+  const rawHook = (art.cn_hook || "").trim();
+  const readingQ = (art.reading_question || "").trim() || (/[?？]$/.test(rawHook) ? rawHook : "");
+
+  const warmupHtml =
+    readingQ || warmupWords.length
+      ? `
       <div class="warmup-strip">
-        <div class="warmup-left">
-          <span class="warmup-lbl">开篇剧透 · 3 个核心词</span>
-          ${warmupWords
-            .map((v, i) => {
-              const shortCn = String(v.cn || "").split(/[；;，,]/)[0].replace(/^[a-z]+\.\s*/i, "").slice(0, 8);
-              return `<button class="warmup-pill w${i % 3}" data-warmup-word="${escapeHtml(v.surface)}" data-warmup-cid="${v.cid || ""}" title="点击听真人发音与考点同义词">${escapeHtml(v.surface)}${shortCn ? " " + escapeHtml(shortCn) : ""}</button>`;
-            })
-            .join("")}
-        </div>
-        <button class="btn btn-xs btn-topic" id="warmupPlayAudioBtn">▶ 一键磨耳朵</button>
+        ${
+          readingQ
+            ? `<div class="warmup-q-row"><span class="warmup-q-badge">带着问题读</span><span>${escapeHtml(readingQ)}</span></div>`
+            : ""
+        }
+        ${
+          warmupWords.length
+            ? `<div class="warmup-left">
+                <span class="warmup-lbl">本篇高分表达</span>
+                ${warmupWords
+                  .map((v, i) => {
+                    const shortCn = String(v.cn || "").split(/[；;，,]/)[0].replace(/^[a-z./]+\s*/i, "").slice(0, 8);
+                    return `<button class="warmup-pill w${i % 3}" data-warmup-word="${escapeHtml(v.surface)}" data-warmup-cid="${v.id || ""}" title="点击听真人发音与高分同义词">${escapeHtml(v.surface)}${shortCn ? " · " + escapeHtml(shortCn) : ""}</button>`;
+                  })
+                  .join("")}
+              </div>`
+            : ""
+        }
       </div>
     `
-    : "";
+      : "";
 
   $("readerInner").innerHTML = `
     <div class="paper-book-shell">
@@ -1558,76 +1671,83 @@ function renderReaderView() {
       <header class="article-hero ${hasCover ? "has-cover" : ""}" id="articleHeroBox">
         ${hasCover ? `<img class="hero-cover-img" id="heroCoverImg" src="${escapeHtml(art.cover_url)}" alt="${escapeHtml(art.topic.en)}" loading="eager" decoding="async" /><div class="hero-cover-scrim"></div>` : ""}
         <div class="article-kicker">
-          <span class="hero-topic-tag">${escapeHtml(art.topic.name)} · ${escapeHtml(art.topic.en)}</span>
+          <span class="hero-topic-tag">${escapeHtml(art.topic.name)}</span>
           <span class="hero-source-pill">${escapeHtml(art.source)}</span>
           <a href="${escapeHtml(art.url)}" target="_blank" rel="noopener">查看原文 ↗</a>
         </div>
         <h1 class="article-title">${escapeHtml(art.title)}</h1>
-        ${art.cn_hook ? `<div class="article-cn-hook">看点导读：${escapeHtml(art.cn_hook)}</div>` : ""}
+        ${art.cn_hook && art.cn_hook !== readingQ ? `<div class="article-cn-hook">${escapeHtml(art.cn_hook)}</div>` : ""}
         <div class="article-submeta">
-          <span class="hero-chip"><strong>${art.word_count}</strong> 词</span>
+          <span class="hero-chip">约 <strong>${friendlyMins}</strong> 分钟 · <strong>${art.word_count}</strong> 词</span>
           <span class="hero-chip"><strong>${escapeHtml(art.band)}</strong></span>
-          <span class="hero-chip"><strong>${art.ielts_unique_vocab}</strong> 组${escapeHtml((state.modeInfo && state.modeInfo.vocab_tab_label) || "核心词")}</span>
-          <span class="hero-chip">均句长 <strong>${art.avg_sentence_len}</strong> 词</span>
-          <span class="hero-chip">建议限时 <strong>${art.target_minutes}</strong> 分钟</span>
         </div>
         ${hasCover ? coverCreditHtml : ""}
       </header>
 
       ${warmupHtml}
 
+      <!-- SINGLE-ROW APPLE MINIMALIST UNIFIED READER CONTROL BAR -->
       <div class="paper-controls-stack">
-        <div class="reader-toolbar">
-          <div class="timer-cluster">
-            <button class="btn btn-xs btn-topic" id="timerToggleBtn">开始计时</button>
-            <span class="timer-readout" id="timerDisplay">00:00</span>
-            <span class="wpm-sub" id="wpmLive"></span>
+        <div class="unified-reader-bar">
+          <div class="urb-left">
+            <button class="btn btn-xs btn-topic" id="fullAudioPlayBtn" title="全文免费真人语音朗读">▶ 朗读</button>
+            <button class="btn btn-xs btn-ghost" id="fullAudioStopBtn" style="display:none;">停止</button>
+            <select class="urb-select" id="diffLevelSelect" title="AI 一键调节文章难度">
+              <option value="original" ${state.activeLevel === "original" ? "selected" : ""}>原版</option>
+              <option value="ielts65" ${state.activeLevel === "ielts65" ? "selected" : ""}>雅思6.5</option>
+              <option value="highschool" ${state.activeLevel === "highschool" ? "selected" : ""}>高中</option>
+              <option value="junior" ${state.activeLevel === "junior" ? "selected" : ""}>初中</option>
+            </select>
+            <button class="btn btn-xs btn-ghost urb-timer-btn" id="timerToggleBtn" title="点击开始 / 暂停阅读计时"><span id="timerIcon">⏱</span> <span id="timerDisplay">00:00</span></button>
+            <span class="wpm-sub" id="wpmLive" style="display:none;"></span>
           </div>
-          <div class="toolbar-right">
-            <button class="btn btn-xs ${state.autoSpeak ? "btn-active" : "btn-ghost"}" id="toggleSpeakBtn" title="点击单词时自动朗读发音">点词发音</button>
-            <button class="btn btn-xs ${state.highlightOn ? "btn-active" : "btn-ghost"}" id="toggleHlBtn">词汇标注</button>
-            <button class="btn btn-xs btn-ghost" id="fontDecBtn" title="缩小字号">A-</button>
-            <button class="btn btn-xs btn-ghost" id="fontIncBtn" title="放大字号">A+</button>
-            <button class="btn btn-xs ${state.focusMode ? "btn-active" : "btn-ghost"}" id="focusModeBtn">专注</button>
-            <button class="btn btn-xs ${isDone ? "btn-active" : "btn-topic"}" id="finishArticleBtn">
-              ${isDone ? (prevRec.wpm ? `已读 · ${prevRec.wpm} WPM` : "已读") : "完成打卡"}
+          <div class="urb-right">
+            <button class="btn btn-xs btn-ghost" id="readerSettingsBtn" title="语音主播、语速、字号与词汇标注设置">Aa</button>
+            <button class="btn btn-xs ${state.focusMode ? "btn-active" : "btn-ghost"}" id="focusModeBtn" title="切换无干扰专注阅读模式">专注</button>
+            <button class="btn btn-xs ${isDone ? "btn-active" : "btn-topic"}" id="finishArticleBtn" title="完成本篇精读打卡">
+              ${isDone ? (prevRec.wpm ? `✓ ${prevRec.wpm}` : "✓ 已读") : "打卡"}
             </button>
           </div>
         </div>
 
-        <div class="diff-bar">
-          <div class="diff-left">
-            <span>难度调节</span>
-            <div class="segmented diff-seg">
-              <button class="seg-btn ${state.activeLevel === "original" ? "active" : ""}" data-diff-level="original">原版</button>
-              <button class="seg-btn ${state.activeLevel === "ielts65" ? "active" : ""}" data-diff-level="ielts65">雅思6.5</button>
-              <button class="seg-btn ${state.activeLevel === "highschool" ? "active" : ""}" data-diff-level="highschool">高中</button>
-              <button class="seg-btn ${state.activeLevel === "junior" ? "active" : ""}" data-diff-level="junior">初中</button>
-            </div>
-          </div>
-          <span class="diff-status" id="diffStatus">
-            ${isAdapted ? `${escapeHtml(art.level_badge)} (${escapeHtml(art.cefr)}) · ${escapeHtml(art.engine || "智能降难")}` : "外刊原文 · 觉得难可一键降阶至初中难度"}
-          </span>
+        <div class="urb-live-status">
+          <span id="fullAudioStatus" style="display:none;"></span>
+          <span id="diffStatus" style="${isAdapted ? "" : "display:none;"}">${isAdapted ? `${escapeHtml(art.level_badge)} (${escapeHtml(art.cefr)}) · ${escapeHtml(art.engine || "智能降难")}` : ""}</span>
         </div>
 
-        <div class="audio-bar">
-          <div class="audio-left">
-            <button class="btn btn-xs btn-topic" id="fullAudioPlayBtn">🎧 全文朗读</button>
-            <button class="btn btn-xs btn-ghost" id="fullAudioStopBtn" style="display:none;">停止</button>
-            <span class="audio-status" id="fullAudioStatus">免费真人神经网络朗读 · 支持英/美音与倍速磨耳朵</span>
-          </div>
-          <div class="audio-right">
-            <select class="audio-select" id="audioVoiceSelect" title="切换朗读主播口音">
+        <!-- FLOATING GLASS READING PREFERENCES POPOVER -->
+        <div class="reader-settings-pop" id="readerSettingsPop">
+          <div class="rsp-row">
+            <span>朗读主播</span>
+            <select class="urb-select" id="audioVoiceSelect">
               <option value="uk_f" ${state.audioPref.voice === "uk_f" ? "selected" : ""}>英音女声 Sonia</option>
               <option value="uk_m" ${state.audioPref.voice === "uk_m" ? "selected" : ""}>英音男声 Ryan</option>
               <option value="us_f" ${state.audioPref.voice === "us_f" ? "selected" : ""}>美音女声 Aria</option>
             </select>
-            <select class="audio-select" id="audioRateSelect" title="切换朗读语速">
+          </div>
+          <div class="rsp-row">
+            <span>朗读语速</span>
+            <select class="urb-select" id="audioRateSelect">
               <option value="0.85" ${Number(state.audioPref.rate) === 0.85 ? "selected" : ""}>0.85x 慢速</option>
               <option value="1" ${Number(state.audioPref.rate) === 1 ? "selected" : ""}>1.0x 正常</option>
               <option value="1.2" ${Number(state.audioPref.rate) === 1.2 ? "selected" : ""}>1.2x 提速</option>
               <option value="1.4" ${Number(state.audioPref.rate) === 1.4 ? "selected" : ""}>1.4x 扫听</option>
             </select>
+          </div>
+          <div class="rsp-row">
+            <span>正文字号</span>
+            <div style="display:flex; gap:5px;">
+              <button class="btn btn-xs btn-ghost" id="fontDecBtn">A-</button>
+              <button class="btn btn-xs btn-ghost" id="fontIncBtn">A+</button>
+            </div>
+          </div>
+          <div class="rsp-row">
+            <span>点词自动发音</span>
+            <button class="btn btn-xs ${state.autoSpeak ? "btn-active" : "btn-ghost"}" id="toggleSpeakBtn">${state.autoSpeak ? "已开启" : "已关闭"}</button>
+          </div>
+          <div class="rsp-row">
+            <span>正文考点高亮</span>
+            <button class="btn btn-xs ${state.highlightOn ? "btn-active" : "btn-ghost"}" id="toggleHlBtn">${state.highlightOn ? "已开启" : "已关闭"}</button>
           </div>
         </div>
       </div>
@@ -1644,9 +1764,12 @@ function renderReaderView() {
 
     <div class="finish-footer">
       <div>
-        <div style="font-size:14.5px; font-weight:700; color:var(--text);">读完本篇了？继续锁死提分效果</div>
-        <div style="font-size:12.5px; color:var(--text-secondary); margin-top:2px;">
-          右侧切换「同义词」开启遮挡自测，或在「长难句」复盘主干与意群断句。
+        <div style="font-size:14.5px; font-weight:700; color:var(--text);">读完本篇了？看看你刚攻克的硬核指标</div>
+        <div class="recap-medal-row">
+          <span class="recap-medal">全文 ${art.word_count} 词</span>
+          <span class="recap-medal">均句长 ${art.avg_sentence_len} 词</span>
+          <span class="recap-medal">含 ${art.ielts_unique_vocab} 组${escapeHtml((state.modeInfo && state.modeInfo.vocab_tab_label) || "考点词")}</span>
+          <span class="recap-medal">${art.complex_sentences.length} 句长难句已精拆</span>
         </div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -1656,13 +1779,14 @@ function renderReaderView() {
     </div>
 
     <footer class="site-mini-footer">
-      <span>YasiReading (yasireading.com) · 每日雅思精读训练营</span>
+      <span>YasiReading (yasireading.com) · 每日免费外刊与英语精读训练营</span>
       <nav class="site-mini-links" aria-label="页脚导航">
+        <a href="/waikan">免费外刊阅读</a>
+        <a href="/english-reading">英语阅读练习</a>
+        <a href="/synonyms">雅思阅读词库</a>
+        <a href="/cet">四六级阅读</a>
+        <a href="/kaoyan">考研英语阅读</a>
         <a href="/articles">传统文化文库</a>
-        <a href="/synonyms">雅思A词典</a>
-        <a href="/ielts-g">雅思G词库</a>
-        <a href="/cet">四六级传统文化</a>
-        <a href="/kaoyan">考研熟词僻义</a>
         <a href="/guides">提分攻略</a>
         <a href="/about">关于本站</a>
         <a href="/privacy">隐私政策</a>
@@ -1688,17 +1812,44 @@ function renderReaderView() {
     }
   };
 
-  // Wire Pre-reading 3-word warmup pills + quick audio button
+  // Wire Pre-reading high-value expression pills (with exact clientX/clientY coords!)
   document.querySelectorAll("[data-warmup-word]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openWordPopup(btn, btn.dataset.warmupWord, btn.dataset.warmupCid || "");
+      openWordPopup(btn.dataset.warmupWord, btn.dataset.warmupCid || null, e.clientX, e.clientY);
     });
   });
-  const wPlayBtn = $("warmupPlayAudioBtn");
-  if (wPlayBtn) wPlayBtn.addEventListener("click", toggleFullArticleAudio);
   const bDiscBtn = $("bottomBackDiscBtn");
   if (bDiscBtn) bDiscBtn.addEventListener("click", () => setActiveView("discovery"));
+
+  // Unified Settings Popover toggle
+  const setBtn = $("readerSettingsBtn");
+  const setPop = $("readerSettingsPop");
+  if (setBtn && setPop) {
+    setBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setPop.classList.toggle("open");
+      setBtn.classList.toggle("btn-active", setPop.classList.contains("open"));
+    });
+    setPop.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", () => {
+      if (setPop.classList.contains("open")) {
+        setPop.classList.remove("open");
+        setBtn.classList.remove("btn-active");
+      }
+    }, { once: false });
+  }
+
+  // Inline Difficulty Select
+  const diffSel = $("diffLevelSelect");
+  if (diffSel) {
+    diffSel.addEventListener("change", (e) => {
+      stopFullArticleAudio(true);
+      const st = $("diffStatus");
+      if (st) st.style.display = "inline";
+      switchArticleDifficulty(e.target.value);
+    });
+  }
 
   const heroImgEl = $("heroCoverImg");
   if (heroImgEl) {
@@ -1729,12 +1880,14 @@ function renderReaderView() {
     state.autoSpeak = !state.autoSpeak;
     saveLocal(LS_AUTOSPEAK, state.autoSpeak);
     $("toggleSpeakBtn").className = `btn btn-xs ${state.autoSpeak ? "btn-active" : "btn-ghost"}`;
+    $("toggleSpeakBtn").textContent = state.autoSpeak ? "已开启" : "已关闭";
     showToast(state.autoSpeak ? "已开启：点击单词自动发音" : "已关闭自动发音（仍可手动点喇叭发音）");
   });
   $("toggleHlBtn").addEventListener("click", () => {
     state.highlightOn = !state.highlightOn;
     $("articleBody").classList.toggle("hl-on", state.highlightOn);
     $("toggleHlBtn").className = `btn btn-xs ${state.highlightOn ? "btn-active" : "btn-ghost"}`;
+    $("toggleHlBtn").textContent = state.highlightOn ? "已开启" : "已关闭";
   });
   $("focusModeBtn").addEventListener("click", () => {
     state.focusMode = !state.focusMode;
@@ -1802,7 +1955,8 @@ function renderReaderView() {
 
   renderQuizSection();
 
-  $("tabVocabCnt").textContent = art.vocab.length;
+  const curatedCnt = Math.min(12, art.vocab.length);
+  $("tabVocabCnt").textContent = state.vocabShowAll ? art.vocab.length : curatedCnt;
   $("tabSyntaxCnt").textContent = art.complex_sentences.length;
   renderInspector();
 }
@@ -2185,16 +2339,26 @@ function renderInspector() {
   }
 
   if (state.activeTab === "vocab") {
-    const hdrLabel = (state.modeInfo && state.modeInfo.vocab_header) || "雅思同义替换";
+    const hdrLabel = (state.modeInfo && state.modeInfo.vocab_tab_label) || "核心词";
+    const ranked = rankAdvancedVocab(art.vocab || []);
+    const totalCnt = ranked.length;
+    const curatedLimit = 12;
+    const shownList = state.vocabShowAll || totalCnt <= curatedLimit ? ranked : ranked.slice(0, curatedLimit);
+    const hiddenCnt = Math.max(0, totalCnt - shownList.length);
+    $("tabVocabCnt").textContent = state.vocabShowAll ? totalCnt : Math.min(curatedLimit, totalCnt);
+
     box.innerHTML = `
       <div class="panel-subbar">
-        <span>本篇提取 <strong style="color:var(--topic-accent);">${art.vocab.length}</strong> 组${escapeHtml(hdrLabel)}</span>
-        <button class="btn btn-xs ${state.quizBlur ? "btn-active" : ""}" id="toggleQuizBlurBtn">
-          ${state.quizBlur ? "关闭遮挡" : "遮挡自测"}
-        </button>
+        <span>${state.vocabShowAll ? `全部 <strong style="color:var(--topic-accent);">${totalCnt}</strong> 组${escapeHtml(hdrLabel)}` : `本篇精选 <strong style="color:var(--topic-accent);">${shownList.length}</strong> 组高分进阶词`}</span>
+        <div style="display:flex; gap:5px; align-items:center;">
+          ${totalCnt > curatedLimit ? `<button class="btn btn-xs btn-ghost" id="toggleVocabScopeBtn">${state.vocabShowAll ? "只看精选 12" : `全部 (${totalCnt})`}</button>` : ""}
+          <button class="btn btn-xs ${state.quizBlur ? "btn-active" : ""}" id="toggleQuizBlurBtn">
+            ${state.quizBlur ? "关闭遮挡" : "遮挡自测"}
+          </button>
+        </div>
       </div>
       <div class="${state.quizBlur ? "quiz-blur" : ""}">
-        ${art.vocab
+        ${shownList
           .map((v) => {
             const saved = !!state.savedVocab[v.surface.toLowerCase()] || !!state.savedVocab[v.headword.toLowerCase()];
             const badgeText = v.is_mode_core && v.tag ? v.tag : (v.freq >= 3 ? "必考" : "高频");
@@ -2222,7 +2386,26 @@ function renderInspector() {
           })
           .join("")}
       </div>
+      ${
+        hiddenCnt > 0
+          ? `<button class="vocab-expand-btn" id="expandRestVocabBtn">展开本篇其余 ${hiddenCnt} 组基础 / 扩展考点词 ⌄</button>`
+          : ""
+      }
     `;
+    const scopeBtn = $("toggleVocabScopeBtn");
+    if (scopeBtn) {
+      scopeBtn.addEventListener("click", () => {
+        state.vocabShowAll = !state.vocabShowAll;
+        renderInspector();
+      });
+    }
+    const expBtn = $("expandRestVocabBtn");
+    if (expBtn) {
+      expBtn.addEventListener("click", () => {
+        state.vocabShowAll = true;
+        renderInspector();
+      });
+    }
     $("toggleQuizBlurBtn").addEventListener("click", () => {
       state.quizBlur = !state.quizBlur;
       renderInspector();

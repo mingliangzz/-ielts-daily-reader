@@ -42,7 +42,7 @@ from exam_modes import (
 )
 from text_simplifier import adapt_article_difficulty
 from quiz_generator import get_or_generate_quiz
-from cover_service import attach_covers_to_articles, has_live_photo_api
+from cover_service import attach_covers_to_articles, has_live_photo_api, has_llm_hook_api
 from site_pages import (
     adsense_head_tag,
     build_ssr_daily_digest,
@@ -449,26 +449,35 @@ def get_daily_fast(mode: str = "ielts_a", batch: int = 1) -> tuple:
         already_refreshing = m in _REFRESHING_MODES
 
     batches = _normalize_cache_batches(cache)
-    if batches and len(batches[0].get("articles", [])) >= 6:
+    if batches and len(batches[0].get("articles", [])) >= 1:
         payload = _select_batch_payload(cache, batch)
-        # Backfill editorial covers onto older cached batches seamlessly (instant for pool/curated!)
+        # Backfill editorial covers, purge legacy clichés & unify 150-WPM duration seamlessly
         try:
-            if attach_covers_to_articles(payload["articles"], allow_live_api=bool(has_live_photo_api())):
+            if attach_covers_to_articles(payload["articles"], allow_live_api=bool(has_live_photo_api() or has_llm_hook_api())):
                 with _LOCK:
                     _save_json(cpath, cache)
         except Exception as e:
             print(f"[covers:{m}] backfill warn: {e}")
-        if cache.get("beijing_date") != today and not already_refreshing:
+        needs_bg = (cache.get("beijing_date") != today) or (len(batches[0].get("articles", [])) < 6)
+        if needs_bg and not already_refreshing:
             threading.Thread(
                 target=refresh_daily_articles,
-                kwargs={"force": True, "mode": m, "reset_day": True},
+                kwargs={"force": True, "mode": m, "reset_day": (cache.get("beijing_date") != today)},
                 daemon=True,
             ).start()
             return payload, True
         return payload, already_refreshing
 
     fresh = refresh_daily_articles(force=True, mode=m, reset_day=True)
-    return _select_batch_payload(fresh, 1), False
+    fresh_cache = fresh.get("_cache") if isinstance(fresh, dict) and "_cache" in fresh else fresh
+    payload = _select_batch_payload(fresh_cache, 1)
+    try:
+        if attach_covers_to_articles(payload["articles"], allow_live_api=bool(has_live_photo_api() or has_llm_hook_api())):
+            with _LOCK:
+                _save_json(cpath, fresh_cache)
+    except Exception as e:
+        print(f"[covers:{m}] fresh backfill warn: {e}")
+    return payload, False
 
 
 def refresh_daily_articles(
@@ -1069,6 +1078,12 @@ class IELTSHandler(BaseHTTPRequestHandler):
                     cur_batch = 1
                 res = refresh_daily_articles(force=True, mode=m, current_batch=cur_batch, reset_day=False)
                 batch_data = _select_batch_payload(res["_cache"], res["_selected_batch"])
+                try:
+                    if attach_covers_to_articles(batch_data["articles"], allow_live_api=bool(has_live_photo_api() or has_llm_hook_api())):
+                        with _LOCK:
+                            _save_json(_daily_cache_path(m), res["_cache"])
+                except Exception as e:
+                    print(f"[covers:{m}] refresh backfill warn: {e}")
                 st = get_user_state()
                 self._send_json({
                     "mode": m,
