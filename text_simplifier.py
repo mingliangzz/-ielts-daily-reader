@@ -409,18 +409,20 @@ def _try_llm_simplify(title: str, paragraphs: list, level: str):
         f"Title: {title}\n\n{joined}"
     )
 
-    # Option A: Google Gemini API (supports classic AIza... & new AQ... AI Studio / Vertex Express Mode keys)
+    # Option A: Google Gemini API (supports AIza... & AQ... AI Studio / Vertex Express Mode keys)
     gemini_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if gemini_key:
         endpoints = [
             ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
             ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
         ]
+        models = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash")
         for ep_name, ep_tpl in endpoints:
-            for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+            auth_rejected = False
+            for model in models:
                 try:
                     gen_cfg = {"temperature": 0.35}
-                    if model.startswith("gemini-2.5"):
+                    if model == "gemini-2.5-flash":
                         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
                     req_kwargs = {
                         "headers": {"Content-Type": "application/json"},
@@ -441,12 +443,13 @@ def _try_llm_simplify(title: str, paragraphs: list, level: str):
                         parsed = _parse_numbered_paragraphs(txt, len(paragraphs))
                         if parsed:
                             return parsed, "AI 大模型实时改写 (Gemini)"
-                    elif r.status_code in (400, 401, 403):
-                        if "thinking" in (r.text or "").lower():
-                            continue
-                        break  # switch to alternate endpoint immediately
+                    elif r.status_code in (401, 403):
+                        auth_rejected = True
+                        break
                 except Exception:
                     pass
+            if not auth_rejected:
+                break
 
     # Option B: OpenAI-compatible API (DeepSeek / Groq / SiliconFlow / OpenAI)
     api_key = (

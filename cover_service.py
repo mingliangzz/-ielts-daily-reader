@@ -768,29 +768,23 @@ def _call_llm_batch_hooks(items: list) -> dict:
     raw_text = ""
     gemini_key = get_gemini_api_key()
     if gemini_key:
-        # Support AIza... (AI Studio), AQ... (new AI Studio auth key), AND AQ... (Vertex AI Express Mode)
+        # Support AIza... & AQ... on Google AI Studio (primary), with Vertex Express fallback only if AI Studio rejects auth (401/403)
         endpoints = [
             ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
             ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
         ]
-        if gemini_key.startswith("AQ."):
-            # Vertex AI Express Mode mints AQ. keys too — try AI Studio first, then Vertex Express immediately on 400/401/403
-            endpoints = [
-                ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
-                ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
-            ]
-        last_err = ""
+        models = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash")
         for ep_name, ep_tpl in endpoints:
             if raw_text:
                 break
-            for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+            auth_rejected = False
+            for model in models:
                 try:
                     gen_cfg = {
                         "temperature": 0.45,
                         "responseMimeType": "application/json",
                     }
-                    # CRITICAL: Disable hidden thinking on 2.5 models so 10-article batch finishes in ~1.5s instead of 20s+!
-                    if model.startswith("gemini-2.5"):
+                    if model == "gemini-2.5-flash":
                         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
                     req_kwargs = {
                         "headers": {"Content-Type": "application/json"},
@@ -830,10 +824,8 @@ def _call_llm_batch_hooks(items: list) -> dict:
                             "detail": last_err,
                             "ts": int(time.time()),
                         })
-                        if r.status_code in (400, 401, 403):
-                            # Key rejected by this endpoint (or thinkingConfig rejected) -> if auth/key error, switch endpoint!
-                            if "thinking" in snippet.lower():
-                                continue
+                        if r.status_code in (401, 403):
+                            auth_rejected = True
                             break
                 except Exception as e:
                     last_err = f"{ep_name}/{model} {type(e).__name__}: {str(e)[:120]}"
@@ -845,6 +837,8 @@ def _call_llm_batch_hooks(items: list) -> dict:
                         "detail": last_err,
                         "ts": int(time.time()),
                     })
+            if not auth_rejected:
+                break  # Don't probe Vertex Express when AI Studio already accepted the key
 
     if not raw_text:
         ds_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
