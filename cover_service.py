@@ -733,29 +733,50 @@ def _call_llm_batch_hooks(items: list) -> dict:
     raw_text = ""
     gemini_key = get_gemini_api_key()
     if gemini_key:
-        for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
-            try:
-                r = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    params={"key": gemini_key},
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {
-                            "temperature": 0.45,
-                            "responseMimeType": "application/json",
+        # Support AIza... (classic AI Studio), AQ... (new AI Studio auth key), AND AQ... (Vertex AI Express Mode)
+        endpoints = [
+            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
+        ]
+        if gemini_key.startswith("AQ."):
+            # Try AI Studio first; if rejected (401/403/400), auto-fallback to Vertex AI Express Mode seamlessly
+            endpoints = [
+                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
+            ]
+        for ep_tpl in endpoints:
+            if raw_text:
+                break
+            for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                try:
+                    r = requests.post(
+                        ep_tpl.format(model=model),
+                        headers={
+                            "x-goog-api-key": gemini_key,
+                            "Content-Type": "application/json",
                         },
-                    },
-                    timeout=18.0,
-                )
-                if r.ok:
-                    cands = (r.json().get("candidates") or [])
-                    if cands:
-                        parts = ((cands[0].get("content") or {}).get("parts") or [])
-                        raw_text = "".join(p.get("text", "") for p in parts).strip()
-                        if raw_text:
-                            break
-            except Exception as e:
-                print(f"[hooks:gemini:{model}] err: {type(e).__name__}: {e}")
+                        json={
+                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.45,
+                                "responseMimeType": "application/json",
+                            },
+                        },
+                        timeout=18.0,
+                    )
+                    if r.ok:
+                        cands = (r.json().get("candidates") or [])
+                        if cands:
+                            parts = ((cands[0].get("content") or {}).get("parts") or [])
+                            raw_text = "".join(p.get("text", "") for p in parts).strip()
+                            if raw_text:
+                                break
+                    else:
+                        print(f"[hooks:gemini:{model}] HTTP {r.status_code}: {(r.text or '')[:140]}")
+                        if r.status_code in (401, 403):
+                            break  # switch immediately to the alternate endpoint
+                except Exception as e:
+                    print(f"[hooks:gemini:{model}] err: {type(e).__name__}: {e}")
 
     if not raw_text:
         ds_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()

@@ -409,23 +409,34 @@ def _try_llm_simplify(title: str, paragraphs: list, level: str):
         f"Title: {title}\n\n{joined}"
     )
 
-    # Option A: Google Gemini API (free tier available via GEMINI_API_KEY)
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    # Option A: Google Gemini API (supports classic AIza... & new AQ... AI Studio / Vertex Express Mode keys)
+    gemini_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if gemini_key:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}"
-            r = requests.post(
-                url,
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-                timeout=25,
-            )
-            if r.ok:
-                txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = _parse_numbered_paragraphs(txt, len(paragraphs))
-                if parsed:
-                    return parsed, "AI 大模型实时改写 (Gemini)"
-        except Exception:
-            pass
+        endpoints = [
+            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent",
+        ]
+        for ep_tpl in endpoints:
+            for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                try:
+                    r = requests.post(
+                        ep_tpl.format(model=model),
+                        headers={
+                            "x-goog-api-key": gemini_key,
+                            "Content-Type": "application/json",
+                        },
+                        json={"contents": [{"role": "user", "parts": [{"text": prompt}]}]},
+                        timeout=25,
+                    )
+                    if r.ok:
+                        txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        parsed = _parse_numbered_paragraphs(txt, len(paragraphs))
+                        if parsed:
+                            return parsed, "AI 大模型实时改写 (Gemini)"
+                    elif r.status_code in (401, 403):
+                        break  # switch to alternate endpoint immediately
+                except Exception:
+                    pass
 
     # Option B: OpenAI-compatible API (DeepSeek / Groq / SiliconFlow / OpenAI)
     api_key = (
