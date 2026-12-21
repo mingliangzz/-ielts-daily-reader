@@ -55,36 +55,65 @@ def _try_llm_quiz(title: str, paragraphs: list, mode: str) -> list:
     if not api_key:
         return []
 
-    passage = "\n\n".join(f"[P{i+1}] {p}" for i, p in enumerate(paragraphs[:8]))[:4800]
+    passage = "\n\n".join(f"[P{i+1}] {p}" for i, p in enumerate(paragraphs[:8]))[:4600]
     mode_desc = {
-        "ielts_a": "IELTS Academic Reading (2 True/False/Not Given + 2 Paraphrase Multiple Choice)",
-        "ielts_g": "IELTS General Training Reading (2 True/False/Not Given + 2 Practical Detail Multiple Choice)",
-        "cet": "CET-4/CET-6 Reading Comprehension (4 four-option multiple choice: detail, inference, vocabulary, main idea)",
-        "kaoyan": "Kaoyan English I/II Reading (4 four-option multiple choice: author attitude, inference, vocabulary-in-context, main idea)",
+        "ielts_a": "IELTS Academic Reading (Q1: TRUE/FALSE/NOT GIVEN judgment; Q2: Contextual Synonym/Paraphrase 4-option MCQ; Q3: Main Idea or Author Attitude Inference 4-option MCQ)",
+        "ielts_g": "IELTS General Training Reading (Q1: TRUE/FALSE/NOT GIVEN judgment; Q2: Contextual Synonym/Paraphrase 4-option MCQ; Q3: Practical Detail or Purpose 4-option MCQ)",
+        "cet": "CET-4/CET-6 Reading Comprehension (Q1: Detail Judgment T/F/NG or 4-option MCQ; Q2: Contextual Vocabulary 4-option MCQ; Q3: Main Idea or Inference 4-option MCQ)",
+        "kaoyan": "Kaoyan English I/II Reading (Q1: Careful Detail Judgment; Q2: 熟词僻义 / Contextual Vocabulary 4-option MCQ; Q3: Author Attitude or Inference 4-option MCQ)",
     }.get(mode, "IELTS Academic Reading")
 
     prompt = (
-        f"You are an expert English exam writer. Create exactly 4 high-quality reading comprehension questions "
+        f"You are an expert English exam writer. Create exactly 3 crisp, authentic reading comprehension questions "
         f"in {mode_desc} style for the passage below.\n"
-        f"Return STRICT JSON array only (no markdown fences), each item having:\n"
-        f'{{"type":"tfng" or "mcq", "badge":"short Chinese label", "question":"English question", '
-        f'"options":["A. ...","B. ...","C. ...","D. ..."] (or ["TRUE","FALSE","NOT GIVEN"] for tfng), '
-        f'"answer":0 (0-based integer index), "explanation":"concise Chinese explanation", '
+        f"Return STRICT JSON array of 3 items only (no markdown fences), each item having:\n"
+        f'{{"type":"tfng" or "mcq", "badge":"short Chinese label like T/F/NG 判断题 / 同义替换 / 主旨推断", "question":"English question", '
+        f'"options":["A. ...","B. ...","C. ...","D. ..."] (or ["TRUE (与原文一致)","FALSE (与原文矛盾)","NOT GIVEN (原文未提及)"] for tfng), '
+        f'"answer":0 (0-based integer index), "explanation":"concise Chinese explanation pointing to evidence", '
         f'"evidence_para":0 (0-based paragraph index), "evidence_quote":"exact short quote from passage"}}\n\n'
         f"Title: {title}\n\n{passage}"
     )
 
     try:
-        if os.environ.get("GEMINI_API_KEY"):
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
-            r = requests.post(
-                url,
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.3}},
-                timeout=18,
-            )
-            if r.ok:
-                txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return _parse_llm_json(txt)
+        gemini_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+        if gemini_key:
+            endpoints = [
+                ("ai_studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
+                ("vertex_express", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"),
+            ]
+            for ep_name, ep_tpl in endpoints:
+                auth_rejected = False
+                for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash"):
+                    try:
+                        gen_cfg = {"temperature": 0.3, "responseMimeType": "application/json"}
+                        if model == "gemini-2.5-flash":
+                            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                        req_kwargs = {
+                            "headers": {"Content-Type": "application/json"},
+                            "json": {
+                                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                                "generationConfig": gen_cfg,
+                            },
+                            "timeout": 12,
+                        }
+                        if ep_name == "vertex_express":
+                            req_kwargs["params"] = {"key": gemini_key}
+                        else:
+                            req_kwargs["headers"]["x-goog-api-key"] = gemini_key
+                        r = requests.post(ep_tpl.format(model=model), **req_kwargs)
+                        if r.ok:
+                            parts = r.json()["candidates"][0]["content"]["parts"]
+                            txt = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                            parsed = _parse_llm_json(txt)
+                            if parsed:
+                                return parsed
+                        elif r.status_code in (401, 403):
+                            auth_rejected = True
+                            break
+                    except Exception:
+                        continue
+                if not auth_rejected:
+                    break
         else:
             if os.environ.get("DEEPSEEK_API_KEY"):
                 ep, model = "https://api.deepseek.com/v1/chat/completions", "deepseek-chat"
@@ -111,9 +140,9 @@ def _parse_llm_json(txt: str) -> list:
     s = re.sub(r"^```(?:json)?\s*", "", s)
     s = re.sub(r"\s*```$", "", s)
     arr = json.loads(s)
-    if isinstance(arr, list) and len(arr) >= 3:
+    if isinstance(arr, list) and len(arr) >= 2:
         valid = []
-        for q in arr[:4]:
+        for q in arr[:3]:
             if all(k in q for k in ("question", "options", "answer", "explanation")):
                 valid.append({
                     "type": q.get("type", "mcq"),
@@ -363,7 +392,7 @@ def _build_local_exam_quiz(title: str, paragraphs: list, vocab: list, mode: str)
                 "evidence_quote": target_s[:140],
             })
 
-    return questions[:4]
+    return questions[:3]
 
 
 def get_or_generate_quiz(aid: str, title: str, paragraphs: list, vocab: list, mode: str = "ielts_a") -> dict:

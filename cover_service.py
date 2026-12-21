@@ -719,16 +719,38 @@ def resolve_cover_for_article(article: dict, batch_used_urls: set = None, allow_
 
 
 def _extract_lead_snippet(article: dict) -> str:
-    """Extract first 1-2 clean sentences from an article to give the LLM concrete context."""
+    """Extract first 2-3 clean sentences from an article to give the LLM concrete context & quote material."""
     paras = article.get("paragraphs") or []
-    first = ""
-    if paras:
-        p0 = paras[0]
-        first = p0.get("raw", "") if isinstance(p0, dict) else str(p0)
-    if not first:
-        first = article.get("excerpt_summary") or ""
-    clean = " ".join(first.strip().split())
-    return clean[:320]
+    chunks = []
+    for p in paras[:3]:
+        raw = p.get("raw", "") if isinstance(p, dict) else str(p)
+        if raw and raw.strip():
+            chunks.append(" ".join(raw.strip().split()))
+        if sum(len(c) for c in chunks) >= 480:
+            break
+    first = " ".join(chunks) if chunks else (article.get("excerpt_summary") or "")
+    return first[:480]
+
+
+def _pick_local_golden_quote(article: dict) -> dict:
+    """Pick a crisp, publication-worthy English sentence from the article when LLM quote isn't cached yet."""
+    cs = article.get("complex_sentences") or []
+    for item in cs:
+        s = (item.get("sentence") or "").strip() if isinstance(item, dict) else ""
+        wc = len(s.split())
+        if 14 <= wc <= 34:
+            pat = ""
+            tags = item.get("tags") or []
+            if tags:
+                pat = f"高分结构：{' · '.join(str(t) for t in tags[:2])}"
+            return {"en": s, "zh": "", "pattern": pat or "外刊原汁原味高分表达"}
+    for p in (article.get("paragraphs") or [])[:4]:
+        raw = p.get("raw", "") if isinstance(p, dict) else str(p)
+        for s in re.split(r"(?<=[.!?])\s+", raw.strip()):
+            wc = len(s.split())
+            if 14 <= wc <= 32 and not s.startswith(("http", "Photo", "Image")):
+                return {"en": s.strip(), "zh": "", "pattern": "外刊地道叙事句型"}
+    return {}
 
 
 def _call_llm_batch_hooks(items: list) -> dict:
@@ -747,20 +769,21 @@ def _call_llm_batch_hooks(items: list) -> dict:
         payload_lines.append({
             "idx": it["idx"],
             "title": it["title"][:200],
-            "lead": it["lead"][:280],
+            "lead": it["lead"][:420],
         })
 
     prompt = (
         "你是顶级中文外刊主编（类似《经济学人》商论 / 财新 / Apple News 编辑部）。\n"
-        "请根据下面每篇英文外刊的【原标题】和【首段摘要】，为每一篇精准撰写 3 个中文字段，输出严格 JSON 数组：\n"
+        "请根据下面每篇英文外刊的【原标题】和【正文节选】，为每一篇精准撰写 4 个字段，输出严格 JSON 数组：\n"
         "1. `cn_hook`（15～24个汉字）：具体、有戏剧张力与信息量的中文标题钩子，必须写出具体主体、反常识冲突或关键发现；"
         "参考优秀范例：\n"
         "  - 原题: Doctors fear AI could hurt patients, but they're still training it -> 「医生明知 AI 可能害了病人，为何还在拼命喂数据训练它？」\n"
         "  - 原题: Goodbye plastic? Scientists grow a supermaterial that rivals metal -> 「告别塑料？科学家“种”出强度堪比金属的超级材料」\n"
         "  - 【严禁出现】深度观察、揭秘、一文看懂、最新突破、密码、前沿趋势、干货、带你了解、令人震惊 等一切营销号套话！\n"
         "2. `short_cn_label`（5～8个汉字）：具体事件短签，用于顶部导读胶囊（如：AI 医疗风险、种出金属级材料、墨西哥毒垃圾）。\n"
-        "3. `reading_question`（18～32个汉字）：一句“带着问题读”的具体探索提问，引导读者立刻去正文找答案（如：科学家到底用了什么生物原料，才造出比金属还硬的环保材料？）。\n\n"
-        "输出格式必须是纯 JSON 数组，每个元素包含 idx, cn_hook, short_cn_label, reading_question 四个键，不要任何 markdown 代码块或额外解释。\n"
+        "3. `reading_question`（18～32个汉字）：一句“带着问题读”的具体探索提问，引导读者立刻去正文找答案（如：科学家到底用了什么生物原料，才造出比金属还硬的环保材料？）。\n"
+        "4. `golden_quote`（对象，包含 `en`, `zh`, `pattern`）：从【正文节选】里摘录 1 句最精彩、最值得英语写作积累的英文原句（14～30词，必须原句不篡改），配上优雅精准的中文译文 `zh`，以及 1 句极简高分写作仿写公式 `pattern`（12～22汉字，如：Not merely A, but B — 递进强调高分句型）。\n\n"
+        "输出格式必须是纯 JSON 数组，每个元素包含 idx, cn_hook, short_cn_label, reading_question, golden_quote 五个键，不要任何 markdown 代码块或额外解释。\n"
         "输入文章列表：\n"
         + json.dumps(payload_lines, ensure_ascii=False)
     )
@@ -891,13 +914,24 @@ def _call_llm_batch_hooks(items: list) -> dict:
         hook = str(row.get("cn_hook") or "").strip().strip("「」\"'“”")
         short_lbl = str(row.get("short_cn_label") or "").strip().strip("「」\"'“”")
         rq = str(row.get("reading_question") or "").strip().strip("「」\"'“”")
+        gq_raw = row.get("golden_quote")
+        gq = None
+        if isinstance(gq_raw, dict):
+            gq_en = str(gq_raw.get("en") or "").strip().strip("\"'“”")
+            gq_zh = str(gq_raw.get("zh") or "").strip().strip("\"'“”")
+            gq_pat = str(gq_raw.get("pattern") or "").strip().strip("\"'“”")
+            if len(gq_en) >= 30:
+                gq = {"en": gq_en[:260], "zh": gq_zh[:160], "pattern": gq_pat[:48]}
         if idx is not None and hook and len(hook) >= 6 and not _is_cliche_hook(hook):
-            out[int(idx)] = {
+            entry = {
                 "cn_hook": hook[:38],
                 "short_cn_label": (short_lbl or _make_short_cn_label(hook))[:10],
                 "reading_question": rq[:48],
                 "hook_source": "gemini_llm" if gemini_key else "llm",
             }
+            if gq:
+                entry["golden_quote"] = gq
+            out[int(idx)] = entry
     return out
 
 
@@ -1110,10 +1144,12 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
             tkey = hashlib.md5((a.get("title") or "").strip().encode("utf-8")).hexdigest()[:12]
             cached_llm = llm_cache.get(tkey)
             if cached_llm and cached_llm.get("cn_hook") and not _is_cliche_hook(cached_llm["cn_hook"]):
-                if a.get("cn_hook") != cached_llm["cn_hook"] or not a.get("reading_question"):
+                if a.get("cn_hook") != cached_llm["cn_hook"] or not a.get("reading_question") or (cached_llm.get("golden_quote") and not a.get("golden_quote")):
                     a["cn_hook"] = cached_llm["cn_hook"]
                     a["short_cn_label"] = cached_llm.get("short_cn_label") or _make_short_cn_label(cached_llm["cn_hook"])
                     a["reading_question"] = cached_llm.get("reading_question") or ""
+                    if cached_llm.get("golden_quote"):
+                        a["golden_quote"] = cached_llm["golden_quote"]
                     a["hook_source"] = cached_llm.get("hook_source", "gemini_llm")
                     changed = True
             else:
@@ -1142,6 +1178,8 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
                 a["cn_hook"] = res["cn_hook"]
                 a["short_cn_label"] = res["short_cn_label"]
                 a["reading_question"] = res["reading_question"]
+                if res.get("golden_quote"):
+                    a["golden_quote"] = res["golden_quote"]
                 a["hook_source"] = res["hook_source"]
                 with _COVER_LOCK:
                     if len(llm_cache) > 360:
@@ -1189,6 +1227,14 @@ def attach_covers_to_articles(articles: list, allow_live_api: bool = True) -> bo
                 elif not a.get("short_cn_label"):
                     a["short_cn_label"] = " ".join(clean.split()[:3])[:14]
                     changed = True
+
+    # Guarantee every article has a golden_quote (instant local fallback if not yet provided by Gemini)
+    for a in articles:
+        if not (isinstance(a.get("golden_quote"), dict) and a["golden_quote"].get("en")):
+            gq_local = _pick_local_golden_quote(a)
+            if gq_local:
+                a["golden_quote"] = gq_local
+                changed = True
 
     if changed:
         _save_history()

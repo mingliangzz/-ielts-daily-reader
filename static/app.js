@@ -258,8 +258,14 @@ const state = {
   nbFilter: "all",       // all | due | mastered
   nbSyncOpen: false,
   quizCache: {},         // `${mode}:${aid}` -> quiz payload
+  quizLoading: {},       // `${mode}:${aid}` -> boolean
   quizAnswers: {},       // `${mode}:${aid}` -> { qIdx: optIdx }
   quizSubmitted: {},     // `${mode}:${aid}` -> boolean
+  streakCalYear: null,
+  streakCalMonth: null,
+  streakSelectedDate: null,
+  quotePosterTheme: "cotton",
+  activeQuoteArt: null,
   selectedText: "",
   mobileView: "reader",
   zhCache: {},
@@ -691,14 +697,67 @@ function applyDailyPayload(data) {
   renderSlimBriefBar();
 }
 
+const LUXURY_FLAME_LG_SVG = `<svg viewBox="0 0 64 64" width="52" height="52" fill="none" aria-hidden="true">
+  <defs>
+    <radialGradient id="scHalo" cx="50%" cy="56%" r="48%"><stop offset="0%" stop-color="#FF6B4A" stop-opacity="0.34"/><stop offset="68%" stop-color="#FF9A52" stop-opacity="0.10"/><stop offset="100%" stop-color="#FF6B4A" stop-opacity="0"/></radialGradient>
+    <linearGradient id="scOuter" x1="32" y1="8" x2="32" y2="56" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FF9E5E"/><stop offset="44%" stop-color="#F25C43"/><stop offset="100%" stop-color="#C9362C"/></linearGradient>
+    <linearGradient id="scMid" x1="32" y1="20" x2="32" y2="54" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFD166"/><stop offset="56%" stop-color="#FF7F47"/><stop offset="100%" stop-color="#E54B3C"/></linearGradient>
+    <linearGradient id="scCore" x1="32" y1="33" x2="32" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFFDF5"/><stop offset="100%" stop-color="#FFE08A"/></linearGradient>
+  </defs>
+  <circle cx="32" cy="35" r="28" fill="url(#scHalo)"/>
+  <circle cx="17" cy="18" r="2.2" fill="#FF7B54" opacity="0.88"/>
+  <circle cx="48" cy="14" r="1.8" fill="#FFB347" opacity="0.92"/>
+  <circle cx="44" cy="24" r="1.3" fill="#F25C43" opacity="0.74"/>
+  <path d="M21 11.5L22.2 14L24.7 15.2L22.2 16.4L21 18.9L19.8 16.4L17.3 15.2L19.8 14Z" fill="#FFB347" opacity="0.78"/>
+  <path d="M33.6 9.5C34.4 17.8 26.8 22.1 24.4 27.6C23.1 30.6 23.5 33.8 24.8 36.2C22.1 34.3 20.8 31.1 21.4 27.1C16.2 31.4 14.2 37.9 16.3 44.3C18.5 51.3 24.9 56 32.3 56C41.8 56 49 48.8 49 39.2C49 28.2 41.6 16.4 33.6 9.5Z" fill="url(#scOuter)"/>
+  <path d="M32.8 21.8C33.3 27.2 28.6 30.2 27.2 33.9C25.7 37.9 27.8 51.2 33.2 51.2C39.2 51.2 43.2 46.5 43.2 40.2C43.2 33.4 38.4 26.2 32.8 21.8Z" fill="url(#scMid)"/>
+  <path d="M32.4 33.5C32.7 36.8 29.8 38.7 29.2 41.1C28.5 43.7 30.1 48.4 33.1 48.4C36.2 48.4 38.2 45.8 38.2 42.6C38.2 39.2 35.6 36.1 32.4 33.5Z" fill="url(#scCore)"/>
+</svg>`;
+
+const LUXURY_FLAME_DIM_LG_SVG = `<svg viewBox="0 0 64 64" width="50" height="50" fill="none" aria-hidden="true">
+  <path d="M33.6 9.5C34.4 17.8 26.8 22.1 24.4 27.6C23.1 30.6 23.5 33.8 24.8 36.2C22.1 34.3 20.8 31.1 21.4 27.1C16.2 31.4 14.2 37.9 16.3 44.3C18.5 51.3 24.9 56 32.3 56C41.8 56 49 48.8 49 39.2C49 28.2 41.6 16.4 33.6 9.5Z" stroke="#94A3B8" stroke-width="2.6" fill="rgba(148,163,184,0.12)"/>
+  <path d="M32.4 33.5C32.7 36.8 29.8 38.7 29.2 41.1C28.5 43.7 30.1 48.4 33.1 48.4C36.2 48.4 38.2 45.8 38.2 42.6C38.2 39.2 35.6 36.1 32.4 33.5Z" fill="rgba(242,92,67,0.32)"/>
+</svg>`;
+
+const LUXURY_FLAME_SM_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+  <defs><linearGradient id="scSm" x1="12" y1="2" x2="12" y2="22" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFD166"/><stop offset="45%" stop-color="#FF6B4A"/><stop offset="100%" stop-color="#D93829"/></linearGradient></defs>
+  <circle cx="19" cy="5.5" r="1.3" fill="#FFB347"/>
+  <path d="M12.8 2.4C13.2 6.1 9.8 8 8.7 10.5C8.1 11.8 8.3 13.2 8.9 14.3C7.7 13.4 7.1 12 7.4 10.2C5.1 12.1 4.2 15 5.1 17.8C6.1 20.9 8.9 22 12.2 22C16.4 22 19.6 18.8 19.6 14.6C19.6 9.8 16.3 5.2 12.8 2.4Z" fill="url(#scSm)"/>
+  <path d="M12.2 12.6C12.4 14.1 11.1 15 10.8 16.1C10.5 17.3 11.2 19.4 12.6 19.4C14 19.4 14.9 18.2 14.9 16.8C14.9 15.2 13.7 13.8 12.2 12.6Z" fill="#FFF8E1"/>
+</svg>`;
+
+const LUXURY_FLAME_DIM_SM_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+  <path d="M12.8 2.4C13.2 6.1 9.8 8 8.7 10.5C8.1 11.8 8.3 13.2 8.9 14.3C7.7 13.4 7.1 12 7.4 10.2C5.1 12.1 4.2 15 5.1 17.8C6.1 20.9 8.9 22 12.2 22C16.4 22 19.6 18.8 19.6 14.6C19.6 9.8 16.3 5.2 12.8 2.4Z" stroke="#CBD5E1" stroke-width="1.8" fill="rgba(255,107,74,0.16)"/>
+</svg>`;
+
 function updateTopStats() {
   const m = computeReadingMetrics();
   const doneToday = state.articles.filter((a) => !!state.readArticles[a.id]).length;
-  $("todayDone").textContent = doneToday;
+  const tdEl = $("todayDone");
+  if (tdEl) tdEl.textContent = doneToday;
   const twEl = $("totalWordsTop");
   if (twEl) twEl.textContent = m.totalWords.toLocaleString();
-  $("avgWpm").textContent = m.avgWpm || "--";
-  $("savedCount").textContent = m.savedCount;
+  const wpmEl = $("avgWpm");
+  if (wpmEl) wpmEl.textContent = m.avgWpm || "--";
+  const svEl = $("savedCount");
+  if (svEl) svEl.textContent = m.savedCount;
+
+  // Update Top Navbar Warm-Red Flame Streak Pill
+  const pill = $("streakNavBtn");
+  const flEl = $("streakNavFlame");
+  const txEl = $("streakNavText");
+  if (pill && flEl && txEl) {
+    const lit = m.todayCount >= 1;
+    pill.classList.toggle("is-lit", lit);
+    flEl.innerHTML = lit ? LUXURY_FLAME_SM_SVG : LUXURY_FLAME_DIM_SM_SVG;
+    if (lit) {
+      txEl.textContent = `已点亮 · 连打 ${m.streakDays} 天`;
+    } else if (m.streakDays > 0) {
+      txEl.textContent = `今日 0/1 · 连打 ${m.streakDays} 天`;
+    } else {
+      txEl.textContent = `今日 0/1 · 点亮火苗`;
+    }
+  }
 }
 
 // ===== READING METRICS, WORD GOALS, ACHIEVEMENT BADGES & SHARE POSTER =====
@@ -712,11 +771,17 @@ function computeReadingMetrics() {
   let cnCultureCount = 0;
   const wpms = [];
   const datesSet = new Set();
+  const dailyMap = {};
 
   recs.forEach((r) => {
     const wc = Number(r.word_count) || 620;
     totalWords += wc;
-    if (r.date) datesSet.add(r.date);
+    if (r.date) {
+      datesSet.add(r.date);
+      if (!dailyMap[r.date]) dailyMap[r.date] = { count: 0, words: 0 };
+      dailyMap[r.date].count += 1;
+      dailyMap[r.date].words += wc;
+    }
     if (r.date === today) {
       todayWords += wc;
       todayCount += 1;
@@ -730,20 +795,37 @@ function computeReadingMetrics() {
     }
   });
 
-  // Compute consecutive Beijing-day streak ending today (or yesterday)
+  // Compute current active consecutive Beijing-day streak AND all-time longest streak
   const sortedDates = Array.from(datesSet).sort().reverse();
+  const toDayNum = (ds) => Math.floor(Date.parse(ds + "T00:00:00Z") / 86400000);
   let streakDays = 0;
+  let longestStreak = 0;
+  const streakDateSet = new Set();
+
   if (sortedDates.length) {
-    const toDayNum = (ds) => Math.floor(Date.parse(ds + "T00:00:00Z") / 86400000);
+    // All-time longest streak
+    let run = 1;
+    longestStreak = 1;
+    for (let i = 1; i < sortedDates.length; i++) {
+      if (toDayNum(sortedDates[i - 1]) - toDayNum(sortedDates[i]) === 1) {
+        run += 1;
+        if (run > longestStreak) longestStreak = run;
+      } else {
+        run = 1;
+      }
+    }
+    // Current active streak ending today or yesterday
     const todayNum = toDayNum(today);
     const firstNum = toDayNum(sortedDates[0]);
     if (todayNum - firstNum <= 1) {
       streakDays = 1;
+      streakDateSet.add(sortedDates[0]);
       let prev = firstNum;
       for (let i = 1; i < sortedDates.length; i++) {
         const cur = toDayNum(sortedDates[i]);
         if (prev - cur === 1) {
           streakDays += 1;
+          streakDateSet.add(sortedDates[i]);
           prev = cur;
         } else {
           break;
@@ -764,6 +846,9 @@ function computeReadingMetrics() {
     todayWords,
     todayCount,
     streakDays,
+    longestStreak,
+    dailyMap,
+    streakDateSet,
     avgWpm,
     maxWpm,
     savedCount,
@@ -795,8 +880,9 @@ function computeBadges(m) {
     { id: "w_10k", name: "万词破局", desc: "累计精读 10,000 词", progress: `${Math.min(m.totalWords, 10000).toLocaleString()}/1万`, ok: m.totalWords >= 10000, icon: "award", grad: "linear-gradient(135deg,#7C3AED,#2563EB)" },
     { id: "w_30k", name: "三万词宗师", desc: "累计精读 30,000 词", progress: `${Math.min(m.totalWords, 30000).toLocaleString()}/3万`, ok: m.totalWords >= 30000, icon: "award", grad: "linear-gradient(135deg,#D97706,#F59E0B)" },
     { id: "daily_3", name: "日读三篇", desc: "单日完成 3 篇精读", progress: `${Math.min(m.todayCount, 3)}/3 篇`, ok: m.todayCount >= 3, icon: "zap", grad: "linear-gradient(135deg,#0D9488,#0EA5E9)" },
-    { id: "streak_3", name: "连签三星", desc: "连续打卡 3 天", progress: `${Math.min(m.streakDays, 3)}/3 天`, ok: m.streakDays >= 3, icon: "compass", grad: "linear-gradient(135deg,#1D4ED8,#4F46E5)" },
-    { id: "streak_7", name: "七日自律", desc: "连续打卡 7 天", progress: `${Math.min(m.streakDays, 7)}/7 天`, ok: m.streakDays >= 7, icon: "award", grad: "linear-gradient(135deg,#047857,#10B981)" },
+    { id: "streak_3", name: "初燃破冰", desc: "连续打卡 3 天", progress: `${Math.min(m.streakDays, 3)}/3 天`, ok: m.streakDays >= 3 || m.longestStreak >= 3, icon: "compass", grad: "linear-gradient(135deg,#FF8A5B,#E84A36)" },
+    { id: "streak_7", name: "晨读成习", desc: "连续打卡 7 天", progress: `${Math.min(m.streakDays, 7)}/7 天`, ok: m.streakDays >= 7 || m.longestStreak >= 7, icon: "award", grad: "linear-gradient(135deg,#F25C43,#D97706)" },
+    { id: "streak_21", name: "21天心流", desc: "连续打卡 21 天", progress: `${Math.min(m.streakDays, 21)}/21 天`, ok: m.streakDays >= 21 || m.longestStreak >= 21, icon: "award", grad: "linear-gradient(135deg,#D97706,#F59E0B)" },
     { id: "speed_200", name: "极速扫读", desc: "单篇突破 200 WPM", progress: `${Math.min(m.maxWpm, 200)}/200`, ok: m.maxWpm >= 200, icon: "zap", grad: "linear-gradient(135deg,#6366F1,#06B6D4)" },
     { id: "audio_1", name: "磨耳朵达人", desc: "听完 1 篇全文朗读", progress: `${Math.min(m.audioFinished, 1)}/1 篇`, ok: m.audioFinished >= 1, icon: "headphones", grad: "linear-gradient(135deg,#0891B2,#2563EB)" },
     { id: "cn_culture_3", name: "文化使者", desc: "精读 3 篇传统文化", progress: `${Math.min(m.cnCultureCount, 3)}/3 篇`, ok: m.cnCultureCount >= 3, icon: "book", grad: "linear-gradient(135deg,#0F766E,#22C55E)" },
@@ -1261,6 +1347,501 @@ function downloadSharePoster() {
   a.download = `YasiReading_打卡成就_${state.beijingDate || "today"}.png`;
   a.click();
   showToast("高清打卡分享图已保存，快去小红书/朋友圈打卡吧！");
+}
+
+// ===== LUXURY GLACIER FROST STREAK CALENDAR (方案 2 高定月历) =====
+function _parseDateParts(dateStr) {
+  const parts = String(dateStr || "").split("-").map(Number);
+  if (parts.length === 3 && parts[0] > 2000) return { y: parts[0], m: parts[1], d: parts[2] };
+  const bj = getBeijingParts().dateStr.split("-").map(Number);
+  return { y: bj[0], m: bj[1], d: bj[2] };
+}
+
+function _fmtYMD(y, m, d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+
+function openStreakModal() {
+  const bd = $("streakModalBackdrop");
+  const body = $("streakModalBody");
+  if (!bd || !body) return;
+  const todayStr = state.beijingDate || getBeijingParts().dateStr;
+  const tp = _parseDateParts(todayStr);
+  state.streakCalYear = tp.y;
+  state.streakCalMonth = tp.m;
+  state.streakSelectedDate = todayStr;
+  renderStreakCalendarInto(body, false);
+  bd.classList.add("show");
+}
+
+function closeStreakModal() {
+  const bd = $("streakModalBackdrop");
+  if (bd) bd.classList.remove("show");
+}
+
+function renderStreakCalendarInto(container, compact = false) {
+  if (!container) return;
+  const m = computeReadingMetrics();
+  const todayStr = m.today;
+  const tp = _parseDateParts(todayStr);
+  const year = state.streakCalYear || tp.y;
+  const month = state.streakCalMonth || tp.m;
+  const selDate = state.streakSelectedDate || todayStr;
+
+  const firstDayObj = new Date(Date.UTC(year, month - 1, 1));
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const prevMonthDays = new Date(Date.UTC(year, month - 1, 0)).getUTCDate();
+  const startOffset = (firstDayObj.getUTCDay() + 6) % 7;
+
+  let monthCheckedDays = 0;
+  const cells = [];
+
+  for (let i = startOffset - 1; i >= 0; i--) {
+    cells.push(`<div class="sc-cell muted">${prevMonthDays - i}</div>`);
+  }
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const ds = _fmtYMD(year, month, day);
+    const info = m.dailyMap[ds];
+    const cnt = info ? info.count : 0;
+    if (cnt > 0) monthCheckedDays += 1;
+
+    const isToday = ds === todayStr;
+    const isFuture = ds > todayStr;
+    const isStreak = m.streakDateSet.has(ds);
+    const isSelected = ds === selDate;
+
+    let cls = "sc-cell";
+    if (isFuture) cls += " future";
+    else if (isToday) cls += cnt > 0 ? " today-lit" : " today-unlit";
+    else if (isStreak) cls += " streak-day";
+    else if (cnt > 0) cls += " read-day";
+    if (isSelected && !isToday) cls += " selected";
+
+    const dotsHtml =
+      cnt > 0
+        ? `<div class="sc-dots">${"<span></span>".repeat(Math.min(cnt, 3))}</div>`
+        : "";
+    cells.push(`<button type="button" class="${cls}" data-sc-date="${ds}"><span>${day}</span>${dotsHtml}</button>`);
+  }
+
+  const totalCells = cells.length;
+  const trailing = (7 - (totalCells % 7)) % 7;
+  for (let d = 1; d <= trailing; d++) {
+    cells.push(`<div class="sc-cell muted">${d}</div>`);
+  }
+
+  const selInfo = m.dailyMap[selDate];
+  const sp = _parseDateParts(selDate);
+  const selLabel = selDate === todayStr ? `今天 ${sp.m}月${sp.d}日` : `${sp.m}月${sp.d}日`;
+  const selDetailText = selInfo
+    ? `${selLabel} · 精读 ${selInfo.count} 篇 · ${selInfo.words.toLocaleString()} 词`
+    : selDate === todayStr
+    ? `${selLabel} · 再读 1 篇即可点亮今日火苗`
+    : `${selLabel} · 当日暂无打卡记录`;
+
+  const litToday = m.todayCount >= 1;
+  const wordsShort = m.totalWords >= 1000 ? (m.totalWords / 1000).toFixed(1) + "k" : String(m.totalWords);
+  const s3 = m.streakDays >= 3 || m.longestStreak >= 3;
+  const s7 = m.streakDays >= 7 || m.longestStreak >= 7;
+  const s21 = m.streakDays >= 21 || m.longestStreak >= 21;
+
+  const headerHtml = compact
+    ? ""
+    : `
+      <div class="sc-top">
+        <div class="sc-hero-left">
+          <div class="sc-flame-medal ${litToday ? "" : "is-dim"}">${litToday ? LUXURY_FLAME_LG_SVG : LUXURY_FLAME_DIM_LG_SVG}</div>
+          <div>
+            <div><span class="sc-big-num">${m.streakDays}</span><span class="sc-big-unit">天连打</span></div>
+            <div class="sc-hero-sub">${
+              litToday
+                ? `今日已读 <strong>${m.todayCount} 篇</strong> · 火苗已点亮`
+                : `今日 0/1 · 读完任意 <strong>1 篇</strong>即可点亮火苗`
+            }</div>
+          </div>
+        </div>
+        <div class="sc-stats-pills">
+          <div class="sc-mini-stat"><div class="v">${m.longestStreak}天</div><div class="k">最长纪录</div></div>
+          <div class="sc-mini-stat"><div class="v">${wordsShort}</div><div class="k">累计精读词</div></div>
+        </div>
+      </div>
+    `;
+
+  const footerHtml = compact
+    ? ""
+    : `
+      <div class="sc-ms-bar">
+        <div class="sc-ms-list">
+          <span class="sc-ms-pill ${s3 ? "ok" : "lock"}">${s3 ? "✓ " : ""}3天 初燃</span>
+          <span class="sc-ms-pill ${s7 ? "ok" : "lock"}">${s7 ? "✓ " : ""}7天 成习</span>
+          <span class="sc-ms-pill ${s21 ? "ok" : "lock"}">${s21 ? "✓ " : ""}21天 心流</span>
+        </div>
+        <span style="font-size:11.5px; color:#94A3B8; font-weight:600;">圆点数量 = 当日篇数</span>
+      </div>
+      <div class="sc-foot">
+        <span class="sc-foot-tip">每日只需读完 1 篇即可延续火苗，轻松养成外刊习惯</span>
+        <button type="button" class="sc-cta-btn" id="scOpenPosterBtn">导出打卡分享海报</button>
+      </div>
+    `;
+
+  container.innerHTML = `
+    <div class="${compact ? "sc-compact" : ""}">
+      ${headerHtml}
+      <div class="sc-month-panel">
+        <div class="sc-month-head">
+          <div class="sc-month-nav">
+            <button type="button" class="sc-nav-arr" data-sc-shift="-1" title="上个月">‹</button>
+            <span class="sc-month-title">${year} 年 ${month} 月</span>
+            <button type="button" class="sc-nav-arr" data-sc-shift="1" title="下个月">›</button>
+          </div>
+          <span class="sc-month-badge">本月打卡 ${monthCheckedDays} 天 · 连打 ${m.streakDays} 天</span>
+        </div>
+        <div class="sc-weekdays"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+        <div class="sc-grid">${cells.join("")}</div>
+        <div class="sc-day-detail">
+          <span class="sc-detail-pill">${litToday && selDate === todayStr ? LUXURY_FLAME_SM_SVG : ""}<span>${escapeHtml(selDetailText)}</span></span>
+          ${compact ? `<button type="button" class="btn btn-xs btn-ghost" data-open-full-streak="1">放大查看 ↗</button>` : ""}
+        </div>
+      </div>
+      ${footerHtml}
+    </div>
+  `;
+
+  container.querySelectorAll("[data-sc-shift]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const delta = Number(btn.dataset.scShift);
+      let ny = year;
+      let nm = month + delta;
+      if (nm < 1) { nm = 12; ny -= 1; }
+      if (nm > 12) { nm = 1; ny += 1; }
+      state.streakCalYear = ny;
+      state.streakCalMonth = nm;
+      renderStreakCalendarInto(container, compact);
+    });
+  });
+
+  container.querySelectorAll("[data-sc-date]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.streakSelectedDate = btn.dataset.scDate;
+      renderStreakCalendarInto(container, compact);
+    });
+  });
+
+  const posterBtn = container.querySelector("#scOpenPosterBtn");
+  if (posterBtn) {
+    posterBtn.addEventListener("click", () => {
+      closeStreakModal();
+      openSharePosterModal();
+    });
+  }
+
+  const expandBtn = container.querySelector("[data-open-full-streak]");
+  if (expandBtn) {
+    expandBtn.addEventListener("click", openStreakModal);
+  }
+}
+
+// ===== GOLDEN QUOTE EDITORIAL CARD & 3-THEME 3:4 HD BOOKMARK GENERATOR =====
+function getArticleGoldenQuote(art) {
+  if (!art) return null;
+  if (art.golden_quote && art.golden_quote.en && art.golden_quote.en.length >= 24) {
+    return art.golden_quote;
+  }
+  const cs = art.complex_sentences || [];
+  for (const item of cs) {
+    const s = (item && item.sentence ? item.sentence : "").trim();
+    const wc = s.split(/\s+/).length;
+    if (wc >= 14 && wc <= 34) {
+      const tags = (item.tags || []).slice(0, 2).join(" · ");
+      return { en: s, zh: state.zhCache[s] || "", pattern: tags ? `高分结构：${tags}` : "外刊原汁原味高分表达" };
+    }
+  }
+  const paras = art.paragraphs || [];
+  for (const p of paras.slice(0, 4)) {
+    const raw = (p && p.raw ? p.raw : "").trim();
+    const sents = raw.split(/(?<=[.!?])\s+/);
+    for (const s of sents) {
+      const wc = s.split(/\s+/).length;
+      if (wc >= 14 && wc <= 32) {
+        return { en: s.trim(), zh: state.zhCache[s.trim()] || "", pattern: "外刊地道叙事表达" };
+      }
+    }
+  }
+  return null;
+}
+
+function renderGoldenQuoteSection() {
+  const sec = $("goldenQuoteSection");
+  const art = getDisplayArticle();
+  if (!sec || !art) return;
+  const gq = getArticleGoldenQuote(art);
+  if (!gq || !gq.en) {
+    sec.innerHTML = "";
+    return;
+  }
+  const zhText = gq.zh || state.zhCache[gq.en] || "";
+  sec.innerHTML = `
+    <div class="golden-quote-card">
+      <div class="gq-top">
+        <span class="gq-kicker">今日外刊金句 · 高分写作积累</span>
+        <button type="button" class="btn btn-xs btn-topic" id="openQuotePosterBtn">保存金句书签图</button>
+      </div>
+      <div class="gq-en">“${escapeHtml(gq.en)}”</div>
+      <div class="gq-zh" id="gqZhText">${zhText ? escapeHtml(zhText) : "正在润色中文译文…"}</div>
+      <div class="gq-foot">
+        <span class="gq-pattern">${escapeHtml(gq.pattern || "外刊高分写作句型")}</span>
+        <span style="font-size:11.5px; color:var(--text-tertiary);">可导出 3:4 高清书签图发朋友圈 / 小红书</span>
+      </div>
+    </div>
+  `;
+
+  const openBtn = $("openQuotePosterBtn");
+  if (openBtn) {
+    openBtn.addEventListener("click", () => openQuotePosterModal(art));
+  }
+
+  if (!zhText) {
+    fetch("/api/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: gq.en }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.zh) {
+          state.zhCache[gq.en] = d.zh;
+          if (art.golden_quote) art.golden_quote.zh = d.zh;
+          const el = $("gqZhText");
+          if (el) el.textContent = d.zh;
+        }
+      })
+      .catch(() => {
+        const el = $("gqZhText");
+        if (el && el.textContent.includes("润色")) el.style.display = "none";
+      });
+  }
+}
+
+function _wrapCanvasText(ctx, text, maxW, maxLines = 10) {
+  const lines = [];
+  const hasSpaces = /\s/.test(text) && !/[\u4e00-\u9fa5]/.test(text);
+  const tokens = hasSpaces ? text.split(/\s+/) : Array.from(text);
+  let cur = "";
+  for (const tok of tokens) {
+    const test = cur ? (hasSpaces ? `${cur} ${tok}` : cur + tok) : tok;
+    if (ctx.measureText(test).width > maxW && cur) {
+      lines.push(cur);
+      cur = tok;
+      if (lines.length >= maxLines - 1) break;
+    } else {
+      cur = test;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function _loadImageSafe(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function openQuotePosterModal(art) {
+  const modal = $("quotePosterBackdrop");
+  if (!modal || !art) return;
+  state.activeQuoteArt = art;
+  const curSiteTheme = document.documentElement.getAttribute("data-theme") || "light";
+  state.quotePosterTheme = curSiteTheme === "dark" ? "midnight" : curSiteTheme === "paper" ? "parchment" : "cotton";
+  document.querySelectorAll("#quoteThemeBar .qth-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.qtheme === state.quotePosterTheme);
+  });
+  modal.classList.add("show");
+  await renderQuotePosterCanvas(art, state.quotePosterTheme);
+}
+
+function closeQuotePosterModal() {
+  const modal = $("quotePosterBackdrop");
+  if (modal) modal.classList.remove("show");
+}
+
+async function renderQuotePosterCanvas(art, themeKey = "cotton") {
+  const canvas = $("quotePosterCanvas");
+  const preview = $("quotePosterPreview");
+  if (!canvas || !preview || !art) return;
+  const gq = getArticleGoldenQuote(art);
+  if (!gq) return;
+
+  const ctx = canvas.getContext("2d");
+  const W = 900, H = 1200;
+
+  const THEMES = {
+    cotton: {
+      bgTop: "#FCFAF5", bgBot: "#F3EFE6", card: "#FFFFFF", border: "rgba(15,23,42,0.08)",
+      ink: "#141A24", sub: "#475569", muted: "#8892A4", accent: "#E0533C",
+      pillBg: "rgba(224,83,60,0.09)", pillInk: "#C9362C", line: "rgba(15,23,42,0.10)",
+    },
+    parchment: {
+      bgTop: "#F6EFE0", bgBot: "#EAE0CA", card: "#FBF7EC", border: "rgba(120,53,15,0.14)",
+      ink: "#231A10", sub: "#5B4A37", muted: "#8C765D", accent: "#B45309",
+      pillBg: "rgba(180,83,9,0.12)", pillInk: "#92400E", line: "rgba(120,53,15,0.16)",
+    },
+    midnight: {
+      bgTop: "#0B1120", bgBot: "#121C33", card: "rgba(255,255,255,0.05)", border: "rgba(255,255,255,0.12)",
+      ink: "#F8FAFC", sub: "#CBD5E1", muted: "#94A3B8", accent: "#FF8A5B",
+      pillBg: "rgba(255,138,91,0.16)", pillInk: "#FDBA74", line: "rgba(255,255,255,0.12)",
+    },
+  };
+  const T = THEMES[themeKey] || THEMES.cotton;
+
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, T.bgTop);
+  bg.addColorStop(1, T.bgBot);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow = ctx.createRadialGradient(W * 0.85, H * 0.12, 20, W * 0.85, H * 0.12, 420);
+  glow.addColorStop(0, themeKey === "midnight" ? "rgba(255,107,74,0.18)" : "rgba(255,138,91,0.12)");
+  glow.addColorStop(1, "transparent");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  _drawRoundedRect(ctx, 52, 54, W - 104, H - 108, 34);
+  ctx.fillStyle = T.card;
+  ctx.fill();
+  ctx.strokeStyle = T.border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const dateStr = state.beijingDate || getBeijingParts().dateStr;
+  const dp = _parseDateParts(dateStr);
+  const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  const dateBadge = `${MON[(dp.m - 1) % 12]} ${String(dp.d).padStart(2, "0")} · ${dp.y}`;
+  ctx.fillStyle = T.muted;
+  ctx.font = '700 18px "PingFang SC", -apple-system, sans-serif';
+  ctx.fillText(dateBadge, 102, 118);
+
+  const topicTxt = (art.topic && art.topic.name ? art.topic.name.split("、")[0] : "外刊精读") + " · DAILY EXCERPT";
+  ctx.textAlign = "right";
+  ctx.fillStyle = T.accent;
+  ctx.font = '700 17px "PingFang SC", -apple-system, sans-serif';
+  ctx.fillText(topicTxt, W - 102, 118);
+  ctx.textAlign = "left";
+
+  let yCursor = 152;
+  const coverUrl = art.cover_url || "";
+  const isLocalCover = coverUrl.startsWith("/") || coverUrl.startsWith(window.location.origin);
+  const coverImg = isLocalCover ? await _loadImageSafe(coverUrl) : null;
+  if (coverImg) {
+    ctx.save();
+    _drawRoundedRect(ctx, 102, yCursor, W - 204, 210, 22);
+    ctx.clip();
+    const scale = Math.max((W - 204) / coverImg.width, 210 / coverImg.height);
+    const dw = coverImg.width * scale;
+    const dh = coverImg.height * scale;
+    ctx.drawImage(coverImg, 102 + (W - 204 - dw) / 2, yCursor + (210 - dh) / 2, dw, dh);
+    ctx.restore();
+    yCursor += 252;
+  } else {
+    ctx.fillStyle = T.line;
+    ctx.fillRect(102, yCursor, W - 204, 1.5);
+    yCursor += 58;
+  }
+
+  ctx.fillStyle = T.accent;
+  ctx.globalAlpha = 0.28;
+  ctx.font = '700 116px Georgia, "Times New Roman", serif';
+  ctx.fillText("“", 92, yCursor + 54);
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = T.ink;
+  const enSize = gq.en.length > 170 ? 30 : 35;
+  ctx.font = `500 ${enSize}px Georgia, "Times New Roman", serif`;
+  const enLines = _wrapCanvasText(ctx, gq.en, W - 216, 8);
+  let y = yCursor + 72;
+  enLines.forEach((ln) => {
+    ctx.fillText(ln, 108, y);
+    y += Math.round(enSize * 1.48);
+  });
+
+  y += 14;
+  ctx.fillStyle = T.accent;
+  _drawRoundedRect(ctx, 108, y, 54, 4, 2);
+  ctx.fill();
+  y += 40;
+
+  const zhText = gq.zh || state.zhCache[gq.en] || "";
+  if (zhText) {
+    ctx.fillStyle = T.sub;
+    ctx.font = '500 24px "PingFang SC", "Microsoft YaHei", sans-serif';
+    const zhLines = _wrapCanvasText(ctx, zhText, W - 216, 4);
+    zhLines.forEach((ln) => {
+      ctx.fillText(ln, 108, y);
+      y += 38;
+    });
+    y += 18;
+  }
+
+  if (gq.pattern) {
+    ctx.font = '700 19px "PingFang SC", "Microsoft YaHei", sans-serif';
+    const patText = gq.pattern;
+    const pw = Math.min(W - 216, ctx.measureText(patText).width + 38);
+    _drawRoundedRect(ctx, 108, y, pw, 42, 21);
+    ctx.fillStyle = T.pillBg;
+    ctx.fill();
+    ctx.fillStyle = T.pillInk;
+    ctx.fillText(patText, 127, y + 27);
+    y += 66;
+  }
+
+  ctx.fillStyle = T.muted;
+  ctx.font = '600 16px "PingFang SC", -apple-system, sans-serif';
+  const srcLine = `— ${(art.source || "Selected Essay").split("·")[0].trim()} · ${(art.title || "").slice(0, 52)}${(art.title || "").length > 52 ? "…" : ""}`;
+  ctx.fillText(srcLine, 108, Math.min(H - 208, y + 12));
+
+  const footY = H - 156;
+  ctx.fillStyle = T.line;
+  ctx.fillRect(102, footY - 22, W - 204, 1);
+
+  const logoImg = await _loadImageSafe("/static/brand-icon.png");
+  if (logoImg) {
+    ctx.save();
+    _drawRoundedRect(ctx, 104, footY, 44, 44, 11);
+    ctx.clip();
+    ctx.drawImage(logoImg, 104, footY, 44, 44);
+    ctx.restore();
+  }
+  ctx.fillStyle = T.ink;
+  ctx.font = '800 21px "PingFang SC", -apple-system, sans-serif';
+  ctx.fillText("YasiReading", 162, footY + 21);
+  ctx.fillStyle = T.muted;
+  ctx.font = '600 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("yasireading.com · 免费外刊每日精读", 162, footY + 42);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = T.muted;
+  ctx.font = '700 15px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText("每日 1 篇 · 积硅步至千里", W - 104, footY + 32);
+  ctx.textAlign = "left";
+
+  preview.src = canvas.toDataURL("image/png");
+}
+
+function downloadQuotePoster() {
+  const preview = $("quotePosterPreview");
+  if (!preview || !preview.src) return;
+  const a = document.createElement("a");
+  a.href = preview.src;
+  a.download = `YasiReading_外刊金句_${state.beijingDate || "today"}.png`;
+  a.click();
+  showToast("外刊金句书签图已保存，发小红书 / 朋友圈超有质感！");
 }
 
 // ===== LEFT SIDEBAR =====
@@ -1787,6 +2368,8 @@ function renderReaderView() {
       </div>
     </div>
 
+    <section id="goldenQuoteSection"></section>
+
     <section class="quiz-card" id="quizCardSection"></section>
 
     <div class="finish-footer">
@@ -1833,9 +2416,15 @@ function renderReaderView() {
     const maxS = Math.max(1, rp.scrollHeight - rp.clientHeight);
     const pct = Math.min(100, Math.max(6, Math.round((rp.scrollTop / maxS) * 100)));
     f.style.width = pct + "%";
+    if (pct >= 55) {
+      const qKey = `${state.activeMode}:${art.id}`;
+      if (!state.quizCache[qKey] && !state.quizLoading[qKey]) {
+        loadArticleQuiz(true);
+      }
+    }
     if (pct >= 55 && !state._scrollMilestone50 && !state.readArticles[art.id]) {
       state._scrollMilestone50 = true;
-      showToast("已读过本篇一半进度，继续加油读完解锁打卡！");
+      showToast("已读过一半！读后 3 题自测已在文末为你提前备好");
     }
   };
 
@@ -1980,7 +2569,23 @@ function renderReaderView() {
   $("articleBody").addEventListener("mouseup", handleArticleTextSelection);
   $("articleBody").addEventListener("touchend", () => setTimeout(handleArticleTextSelection, 60));
 
+  renderGoldenQuoteSection();
   renderQuizSection();
+  const qSecEl = $("quizCardSection");
+  if (qSecEl && "IntersectionObserver" in window) {
+    const qKeyNow = `${state.activeMode}:${art.id}`;
+    if (!state.quizCache[qKeyNow] && !state.quizLoading[qKeyNow]) {
+      const obs = new IntersectionObserver((entries) => {
+        if (entries.some((en) => en.isIntersecting)) {
+          obs.disconnect();
+          if (!state.quizCache[qKeyNow] && !state.quizLoading[qKeyNow]) {
+            loadArticleQuiz(true);
+          }
+        }
+      }, { root: rp, threshold: 0.05 });
+      obs.observe(qSecEl);
+    }
+  }
 
   const curatedCnt = Math.min(12, art.vocab.length);
   $("tabVocabCnt").textContent = state.vocabShowAll ? art.vocab.length : curatedCnt;
@@ -2025,7 +2630,7 @@ function handleArticleTextSelection() {
   pop.classList.add("show");
 }
 
-// ===== END-OF-ARTICLE INTERACTIVE EXAM QUIZ =====
+// ===== END-OF-ARTICLE INTERACTIVE EXAM QUIZ (60% SCROLL AUTO-PRELOAD) =====
 function renderQuizSection() {
   const sec = $("quizCardSection");
   const art = getDisplayArticle();
@@ -2034,18 +2639,27 @@ function renderQuizSection() {
   const quiz = state.quizCache[key];
 
   if (!quiz) {
+    if (state.quizLoading[key]) {
+      sec.innerHTML = `
+        <div class="quiz-preloading-box">
+          <div class="spinner" style="width:18px; height:18px; border-width:2px; margin:0;"></div>
+          <div>正在为你自动准备本篇 3 道真题风格快测（T/F/NG 判断 · 同义替换 · 主旨推断）…</div>
+        </div>
+      `;
+      return;
+    }
     sec.innerHTML = `
       <div class="quiz-head">
         <div>
-          <div style="font-size:15px; font-weight:800; color:var(--text);">读懂测试 · 本篇真题风格小测验（4 题）</div>
+          <div style="font-size:15px; font-weight:800; color:var(--text);">读懂快测 · 3 道真题风格小测验</div>
           <div style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">
-            按当前「${escapeHtml((state.modeInfo && state.modeInfo.name) || "雅思")}」考法出题，交卷即出中文解析并高亮定位原文依据句。
+            读到正文 60% 时自动为你备好，滑到底部即可直接做题并高亮定位原文依据句。
           </div>
         </div>
-        <button class="btn btn-topic" id="loadQuizBtn">开始自测 (4 题)</button>
+        <button class="btn btn-xs btn-topic" id="loadQuizBtn">立即出题 (3 题)</button>
       </div>
     `;
-    $("loadQuizBtn").addEventListener("click", loadArticleQuiz);
+    $("loadQuizBtn").addEventListener("click", () => loadArticleQuiz(false));
     return;
   }
 
@@ -2058,15 +2672,24 @@ function renderQuizSection() {
       if (answers[idx] === q.answer) correctCnt += 1;
     });
   }
+  const isPerfect = submitted && qs.length > 0 && correctCnt === qs.length;
 
   sec.innerHTML = `
+    ${
+      isPerfect
+        ? `<div class="quiz-perfect-banner">
+            <span>本篇理解度 100% · ${correctCnt}/${qs.length} 全对达成！</span>
+            <span style="font-size:11.5px; opacity:0.85;">点击下方完成打卡点亮今日火苗</span>
+          </div>`
+        : ""
+    }
     <div class="quiz-head">
       <div>
         <div style="font-size:15px; font-weight:800; color:var(--text);">
-          本篇阅读理解小测验 ${submitted ? `· 得分 <span style="color:var(--emerald);">${correctCnt} / ${qs.length}</span>` : `(${qs.length} 题)`}
+          本篇读后快测 ${submitted ? `· 得分 <span style="color:var(--emerald);">${correctCnt} / ${qs.length}</span>` : `(${qs.length} 题已就绪)`}
         </div>
         <div style="font-size:12px; color:var(--text-tertiary); margin-top:2px;">
-          ${escapeHtml(quiz.engine || "智能考点命题")} · 做完点击交卷核对解析与原文定位
+          ${escapeHtml(quiz.engine || "智能考点命题")} · 选完点击交卷，即出中文解析与原文段落定位
         </div>
       </div>
       ${
@@ -2126,7 +2749,7 @@ function renderQuizSection() {
         renderQuizSection();
         let ok = 0;
         qs.forEach((q, idx) => { if ((state.quizAnswers[key] || {})[idx] === q.answer) ok++; });
-        showToast(`测验交卷完成！答对 ${ok} / ${qs.length} 题`);
+        showToast(ok === qs.length ? `太棒了！${ok} / ${qs.length} 全对，本篇彻底吃透！` : `测验交卷完成！答对 ${ok} / ${qs.length} 题`);
       });
     }
   } else {
@@ -2153,12 +2776,13 @@ function renderQuizSection() {
   }
 }
 
-async function loadArticleQuiz() {
+async function loadArticleQuiz(isSilentPreload = false) {
   const art = getDisplayArticle();
   if (!art) return;
   const key = `${state.activeMode}:${art.id}`;
-  const btn = $("loadQuizBtn");
-  if (btn) { btn.disabled = true; btn.textContent = "出题中…"; }
+  if (state.quizCache[key] || state.quizLoading[key]) return;
+  state.quizLoading[key] = true;
+  renderQuizSection();
   try {
     const res = await fetch("/api/article-quiz", {
       method: "POST",
@@ -2178,10 +2802,14 @@ async function loadArticleQuiz() {
     state.quizCache[key] = data;
     state.quizAnswers[key] = {};
     state.quizSubmitted[key] = false;
-    renderQuizSection();
   } catch (e) {
-    showToast("生成小测验失败：" + e.message);
-    if (btn) { btn.disabled = false; btn.textContent = "重试自测"; }
+    if (!isSilentPreload) showToast("生成小测验失败：" + e.message);
+  } finally {
+    state.quizLoading[key] = false;
+    const cur = getDisplayArticle();
+    if (cur && `${state.activeMode}:${cur.id}` === key) {
+      renderQuizSection();
+    }
   }
 }
 
@@ -2507,15 +3135,17 @@ function renderInspector() {
           <div class="stats-kpi"><strong>${m.streakDays} 天</strong><span>连续打卡</span></div>
         </div>
         <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:5px; color:rgba(255,255,255,0.9);">
-          <span>今日精选进度</span><span>${doneToday} / 10 篇</span>
+          <span>今日打卡目标（1 篇即点亮）</span><span>${m.todayCount >= 1 ? `已点亮 · 今日 ${m.todayCount} 篇` : "还差 1 篇"}</span>
         </div>
         <div style="height:7px; background:rgba(255,255,255,0.22); border-radius:99px; overflow:hidden; margin-bottom:8px;">
-          <div style="width:${pct}%; height:100%; background:#FFFFFF; border-radius:99px;"></div>
+          <div style="width:${m.todayCount >= 1 ? 100 : 8}%; height:100%; background:#FFFFFF; border-radius:99px;"></div>
         </div>
         <div style="font-size:11px; color:rgba(255,255,255,0.82);">
-          最近刷新：${escapeHtml(state.refreshedAt)} · 个人数据仅存本机
+          最长连续 ${m.longestStreak} 天 · 个人数据仅存本机
         </div>
       </div>
+
+      <div id="inspectorStreakCalSlot" style="margin-bottom:10px;"></div>
 
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:baseline;">
@@ -2592,6 +3222,8 @@ function renderInspector() {
       </div>
     `;
 
+    const calSlot = $("inspectorStreakCalSlot");
+    if (calSlot) renderStreakCalendarInto(calSlot, true);
     $("openSharePosterBtn").addEventListener("click", openSharePosterModal);
     $("shareBadgeBtn").addEventListener("click", openSharePosterModal);
     box.querySelectorAll("[data-goal-preset]").forEach((btn) => {
@@ -3100,6 +3732,37 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (e.target === $("sharePosterBackdrop")) $("sharePosterBackdrop").classList.remove("show");
   });
 
+  // Luxury Glacier Frost Streak Calendar Modal
+  const streakBtn = $("streakNavBtn");
+  if (streakBtn) streakBtn.addEventListener("click", openStreakModal);
+  const closeStreak = $("closeStreakBtn");
+  if (closeStreak) closeStreak.addEventListener("click", closeStreakModal);
+  const streakBd = $("streakModalBackdrop");
+  if (streakBd) {
+    streakBd.addEventListener("click", (e) => {
+      if (e.target === streakBd) closeStreakModal();
+    });
+  }
+
+  // Golden Quote Bookmark Poster Modal (3 themes)
+  const closeQuoteBtn = $("closeQuotePosterBtn");
+  if (closeQuoteBtn) closeQuoteBtn.addEventListener("click", closeQuotePosterModal);
+  const dlQuoteBtn = $("downloadQuoteBtn");
+  if (dlQuoteBtn) dlQuoteBtn.addEventListener("click", downloadQuotePoster);
+  const quoteBd = $("quotePosterBackdrop");
+  if (quoteBd) {
+    quoteBd.addEventListener("click", (e) => {
+      if (e.target === quoteBd) closeQuotePosterModal();
+    });
+  }
+  document.querySelectorAll("#quoteThemeBar .qth-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.quotePosterTheme = b.dataset.qtheme;
+      document.querySelectorAll("#quoteThemeBar .qth-btn").forEach((x) => x.classList.toggle("active", x === b));
+      if (state.activeQuoteArt) renderQuotePosterCanvas(state.activeQuoteArt, state.quotePosterTheme);
+    });
+  });
+
   $("wpClose").addEventListener("click", hideWordPopup);
   $("wpSaveBtn").addEventListener("click", () => {
     if (state.currentPopupData) saveWordToNotebook(state.currentPopupData);
@@ -3109,6 +3772,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       hideWordPopup();
       hideSelectionPop();
       closeNotebook();
+      closeStreakModal();
+      closeQuotePosterModal();
       $("sharePosterBackdrop").classList.remove("show");
     }
   });

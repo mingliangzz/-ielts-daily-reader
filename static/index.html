@@ -17,7 +17,7 @@
   <!-- SEO_JSONLD -->
   <!-- ADSENSE_HEAD -->
   <!-- GA4_HEAD -->
-  <link rel="stylesheet" href="/static/styles.css?v=20261221c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261221d" />
 </head>
 <body data-active-view="discovery">
 
@@ -44,7 +44,11 @@
       </div>
 
       <div class="top-right">
-        <span class="stat-chip">今日 <strong id="todayDone">0</strong>/10 · 累计 <strong id="totalWordsTop">0</strong> 词 · <strong id="avgWpm">--</strong> WPM</span>
+        <button class="streak-nav-pill" id="streakNavBtn" title="每日 1 篇即点亮火苗 · 点击打开连续打卡月历与连击勋章">
+          <span class="snp-flame" id="streakNavFlame"></span>
+          <span class="snp-label" id="streakNavText">今日 0/1 · 连打 0 天</span>
+        </button>
+        <span style="display:none;"><strong id="todayDone">0</strong><strong id="totalWordsTop">0</strong><strong id="avgWpm">--</strong></span>
 
         <button class="btn btn-glass" id="openNotebookBtn">
           <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -220,6 +224,39 @@
     </div>
   </div>
 
+  <!-- LUXURY GLACIER FROST STREAK CALENDAR MODAL (方案 2 高定月历) -->
+  <div class="modal-backdrop" id="streakModalBackdrop">
+    <div class="streak-modal" id="streakModalCard">
+      <button class="streak-close-btn" id="closeStreakBtn" aria-label="关闭打卡日历">&times;</button>
+      <div id="streakModalBody"></div>
+    </div>
+  </div>
+
+  <!-- GOLDEN QUOTE BOOKMARK POSTER MODAL (3-THEME 3:4 HD PNG) -->
+  <div class="modal-backdrop" id="quotePosterBackdrop">
+    <div class="share-modal quote-poster-modal">
+      <div class="share-modal-head">
+        <span style="font-size:15.5px; font-weight:800;">外刊金句书签卡</span>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn btn-xs btn-topic" id="downloadQuoteBtn">保存高清书签图 (PNG)</button>
+          <button class="btn btn-xs" id="closeQuotePosterBtn">关闭</button>
+        </div>
+      </div>
+      <div class="share-modal-body">
+        <div class="quote-theme-bar" id="quoteThemeBar">
+          <button class="qth-btn active" data-qtheme="cotton">暖白棉纸</button>
+          <button class="qth-btn" data-qtheme="parchment">复古羊皮</button>
+          <button class="qth-btn" data-qtheme="midnight">深蓝墨夜</button>
+        </div>
+        <canvas id="quotePosterCanvas" width="900" height="1200" style="display:none;"></canvas>
+        <img id="quotePosterPreview" class="share-poster-img" alt="YasiReading 外刊金句书签图" />
+        <div style="font-size:12px; color:var(--text-tertiary); margin-top:10px; text-align:center;">
+          3:4 杂志书签高清直出 · 发朋友圈 / 小红书打卡刚刚好（手机端可长按图片保存）
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- SHARE CHECK-IN POSTER MODAL -->
   <div class="modal-backdrop" id="sharePosterBackdrop">
     <div class="share-modal">
@@ -290,6 +327,6 @@
       </p>
     </div>
   </noscript>
-  <script src="/static/app.js?v=20261221c"></script>
+  <script src="/static/app.js?v=20261221d"></script>
 </body>
 </html>
