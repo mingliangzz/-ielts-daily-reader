@@ -20,6 +20,7 @@ import json
 import os
 import re
 import threading
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -792,10 +793,7 @@ def _call_llm_batch_hooks(items: list) -> dict:
                     if model.startswith("gemini-2.5"):
                         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
                     req_kwargs = {
-                        "headers": {
-                            "x-goog-api-key": gemini_key,
-                            "Content-Type": "application/json",
-                        },
+                        "headers": {"Content-Type": "application/json"},
                         "json": {
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                             "generationConfig": gen_cfg,
@@ -804,6 +802,8 @@ def _call_llm_batch_hooks(items: list) -> dict:
                     }
                     if ep_name == "vertex_express":
                         req_kwargs["params"] = {"key": gemini_key}
+                    else:
+                        req_kwargs["headers"]["x-goog-api-key"] = gemini_key
                     r = requests.post(ep_tpl.format(model=model), **req_kwargs)
                     if r.ok:
                         cands = (r.json().get("candidates") or [])

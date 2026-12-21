@@ -423,10 +423,7 @@ def _try_llm_simplify(title: str, paragraphs: list, level: str):
                     if model.startswith("gemini-2.5"):
                         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
                     req_kwargs = {
-                        "headers": {
-                            "x-goog-api-key": gemini_key,
-                            "Content-Type": "application/json",
-                        },
+                        "headers": {"Content-Type": "application/json"},
                         "json": {
                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                             "generationConfig": gen_cfg,
@@ -435,6 +432,8 @@ def _try_llm_simplify(title: str, paragraphs: list, level: str):
                     }
                     if ep_name == "vertex_express":
                         req_kwargs["params"] = {"key": gemini_key}
+                    else:
+                        req_kwargs["headers"]["x-goog-api-key"] = gemini_key
                     r = requests.post(ep_tpl.format(model=model), **req_kwargs)
                     if r.ok:
                         parts = r.json()["candidates"][0]["content"]["parts"]
