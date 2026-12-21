@@ -45,9 +45,11 @@ from quiz_generator import get_or_generate_quiz
 from cover_service import attach_covers_to_articles, has_live_photo_api
 from site_pages import (
     adsense_head_tag,
+    build_ssr_daily_digest,
     ga4_head_tag,
     get_adsense_client_id,
     get_ga_measurement_id,
+    homepage_seo_jsonld,
     render_about_page,
     render_ads_txt,
     render_analytics_login_page,
@@ -56,6 +58,7 @@ from site_pages import (
     render_cet_page,
     render_contact_page,
     render_disclaimer_page,
+    render_english_reading_page,
     render_guides_page,
     render_ielts_g_page,
     render_kaoyan_page,
@@ -64,6 +67,7 @@ from site_pages import (
     render_sitemap_xml,
     render_standalone_article_page,
     render_synonyms_page,
+    render_waikan_page,
 )
 
 STATIC_DIR = os.path.join(APP_DIR, "static")
@@ -924,6 +928,16 @@ class IELTSHandler(BaseHTTPRequestHandler):
                 return
             self._send_text(render_analytics_page(_get_traffic_stats()), "text/html; charset=utf-8")
             return
+        if path in ("/waikan", "/waikan/"):
+            record_visit("/waikan", self.headers.get("User-Agent", ""))
+            cache_a = _load_json(_daily_cache_path("ielts_a"), None)
+            sample_arts = _select_batch_payload(cache_a, 1).get("articles", []) if cache_a else []
+            self._send_text(render_waikan_page(sample_arts), "text/html; charset=utf-8")
+            return
+        if path in ("/english-reading", "/english-reading/"):
+            record_visit("/english-reading", self.headers.get("User-Agent", ""))
+            self._send_text(_get_cached_page("/english-reading", render_english_reading_page), "text/html; charset=utf-8")
+            return
         if path in ("/articles", "/articles/"):
             record_visit("/articles", self.headers.get("User-Agent", ""))
             self._send_text(_get_cached_page("/articles", render_articles_index_page), "text/html; charset=utf-8")
@@ -1001,8 +1015,12 @@ class IELTSHandler(BaseHTTPRequestHandler):
             data = f.read()
         if rel == "index.html":
             record_visit("/", self.headers.get("User-Agent", ""))
+            cache_a = _load_json(_daily_cache_path("ielts_a"), None)
+            ssr_arts = _select_batch_payload(cache_a, 1).get("articles", []) if cache_a else []
             html_str = (
                 data.decode("utf-8")
+                .replace("<!-- SEO_JSONLD -->", homepage_seo_jsonld())
+                .replace("<!-- SSR_DAILY_DIGEST -->", build_ssr_daily_digest(ssr_arts))
                 .replace("<!-- ADSENSE_HEAD -->", adsense_head_tag())
                 .replace("<!-- GA4_HEAD -->", ga4_head_tag())
             )

@@ -5,6 +5,7 @@ Designed in the exact vivid, luminous, zero-red Apple editorial aesthetic for SE
 """
 
 import html
+import json
 import os
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
@@ -73,16 +74,103 @@ def render_ads_txt() -> str:
     return "# Configure ADSENSE_CLIENT_ID (e.g. ca-pub-xxxxxxxxxxxxxxxx) to auto-generate ads.txt\n"
 
 
+def build_jsonld_script(obj) -> str:
+    """Safely serialize Schema.org JSON-LD for Google Rich Results."""
+    raw = json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+    return f'<script type="application/ld+json">{raw}</script>'
+
+
+def homepage_seo_jsonld() -> str:
+    """Structured data for homepage targeting 雅思, 雅思阅读, 四六级阅读, 考研英语阅读, 英语阅读, 外刊阅读."""
+    graph = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "name": "YasiReading 每日外刊精读与英语阅读训练营",
+                "alternateName": ["YasiReading", "雅思阅读每日外刊", "免费外刊阅读网"],
+                "url": f"{SITE_DOMAIN}/",
+                "inLanguage": ["zh-CN", "en"],
+                "description": "面向雅思阅读、大学四六级阅读、考研英语阅读与日常英语外刊阅读的免费在线精读平台，每日北京时间00:00自动更新10篇权威英文外刊，内置702组剑桥雅思同义词替换、真人朗读、4档难度调节与长难句拆解。",
+            },
+            {
+                "@type": "WebApplication",
+                "name": "YasiReading 免费英语外刊精读工作台",
+                "url": f"{SITE_DOMAIN}/",
+                "applicationCategory": "EducationalApplication",
+                "operatingSystem": "Web",
+                "offers": {"@type": "Offer", "price": "0", "priceCurrency": "CNY"},
+                "featureList": [
+                    "每日北京时间00:00自动更新10篇雅思/四六级/考研同源外刊阅读",
+                    "702组剑桥雅思4-20阅读同义词替换与四六级/考研熟词僻义自动高亮",
+                    "免费全文真人神经网络英音/美音朗读与任意单词点击发音",
+                    "4档文章难度调节（外刊原版/雅思6.5/高中/初中）",
+                    "Top 5 英语长难句主干提炼、意群断句与文末真题阅读理解自测",
+                ],
+            },
+            {
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": "有没有免费的英语外刊阅读网站可以练雅思阅读、四六级阅读和考研英语阅读？",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "YasiReading（yasireading.com）是一款完全免费、免登录的在线英语外刊阅读与精读平台。网站按雅思A类阅读、雅思G类阅读、大学四六级阅读（含80%中国传统文化英语专题）与考研英语阅读四大频道，每日北京时间00:00自动更新10篇权威外刊，内置点词英音发音、全文真人朗读、4档难度调节和长难句拆解。",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "基础一般读不懂英文外刊怎么办？",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "在 YasiReading 精读任意外刊时，可以一键将文章难度从「外刊原版」调节为「雅思6.5」「高中」甚至「初中」难度，同时开篇会剧透本篇3个核心拦路词，支持点击单词即听真人发音与查看中文释义，循序渐进提升英语阅读速度。",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "雅思阅读同义词替换、四六级传统文化和考研熟词僻义怎么一起背？",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "平台内置702组剑桥雅思4-20同义词替换词典、四六级中国传统文化高频词库与考研英语熟词僻义总表。阅读外刊时系统会自动高亮对应考试的核心考点词，并可一键收藏进支持艾宾浩斯遗忘曲线复习的个人生词本。",
+                        },
+                    },
+                ],
+            },
+        ],
+    }
+    return build_jsonld_script(graph)
+
+
+def build_ssr_daily_digest(articles: list) -> str:
+    """Server-rendered semantic list of today's curated titles for Googlebot indexing inside <noscript>."""
+    if not articles:
+        return ""
+    lis = []
+    for a in articles[:10]:
+        t = html.escape(a.get("title") or "")
+        hook = html.escape(a.get("cn_hook") or "")
+        src = html.escape(a.get("source") or "")
+        topic = html.escape((a.get("topic") or {}).get("name") or "")
+        if t:
+            lis.append(f"<li><strong>{t}</strong>（{topic} · {src}）{(' — ' + hook) if hook else ''}</li>")
+    if not lis:
+        return ""
+    return "<h2>今日精选 10 篇免费英文外刊阅读目录</h2><ul>" + "".join(lis) + "</ul>"
+
+
 def render_sitemap_xml() -> str:
     today = datetime.now(BJ_TZ).strftime("%Y-%m-%d")
     urls = [
         ("/", "daily", "1.0"),
+        ("/waikan", "daily", "0.98"),
+        ("/english-reading", "weekly", "0.96"),
+        ("/synonyms", "weekly", "0.96"),
+        ("/cet", "weekly", "0.96"),
+        ("/kaoyan", "weekly", "0.96"),
+        ("/ielts-g", "weekly", "0.92"),
         ("/articles", "weekly", "0.95"),
-        ("/synonyms", "weekly", "0.95"),
-        ("/ielts-g", "weekly", "0.90"),
-        ("/cet", "weekly", "0.95"),
-        ("/kaoyan", "weekly", "0.95"),
-        ("/guides", "weekly", "0.90"),
+        ("/guides", "weekly", "0.92"),
         ("/about", "monthly", "0.70"),
         ("/privacy", "monthly", "0.60"),
         ("/disclaimer", "monthly", "0.60"),
@@ -559,6 +647,7 @@ def _render_shell(
     body_html: str,
     extra_script: str = "",
     og_image: str = "",
+    extra_head: str = "",
 ) -> str:
     canonical = f"{SITE_DOMAIN}{canonical_path}"
     og_img_tag = (
@@ -568,11 +657,12 @@ def _render_shell(
     )
     nav_items = [
         ("/", "每日精读", "home"),
+        ("/waikan", "外刊阅读", "waikan"),
+        ("/english-reading", "英语阅读", "english_reading"),
+        ("/synonyms", "雅思阅读词库", "synonyms"),
+        ("/cet", "四六级阅读", "cet"),
+        ("/kaoyan", "考研英语阅读", "kaoyan"),
         ("/articles", "传统文化精选", "articles"),
-        ("/synonyms", "雅思A词典", "synonyms"),
-        ("/ielts-g", "雅思G词库", "ielts_g"),
-        ("/cet", "四六级词库", "cet"),
-        ("/kaoyan", "考研词库", "kaoyan"),
         ("/guides", "攻略", "guides"),
     ]
     nav_html = "".join(
@@ -597,6 +687,7 @@ def _render_shell(
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   {adsense_head_tag()}
   {ga4_head_tag()}
+  {extra_head}
   <style>{_SHARED_CSS}</style>
 </head>
 <body>
@@ -616,13 +707,15 @@ def _render_shell(
     <footer class="sp-footer">
       <div>© {year} YasiReading (yasireading.com) · 雅思每日精选外刊精读与真题同义词库</div>
       <div class="sp-footer-links">
-        <a href="/">每日 10 篇精读</a>
-        <a href="/articles">传统文化精读文库</a>
-        <a href="/synonyms">雅思A同义词典</a>
-        <a href="/ielts-g">雅思G职场词库</a>
-        <a href="/cet">四六级传统文化</a>
-        <a href="/kaoyan">考研熟词僻义</a>
-        <a href="/guides">提分攻略</a>
+        <a href="/">每日 10 篇外刊精读</a>
+        <a href="/waikan">免费外刊阅读网站</a>
+        <a href="/english-reading">英语阅读在线练习</a>
+        <a href="/synonyms">雅思阅读同义词库</a>
+        <a href="/ielts-g">雅思G类阅读词库</a>
+        <a href="/cet">四六级阅读与传统文化</a>
+        <a href="/kaoyan">考研英语阅读熟词僻义</a>
+        <a href="/articles">中国传统文化英文精读</a>
+        <a href="/guides">阅读提分攻略</a>
         <a href="/about">关于本站</a>
         <a href="/privacy">隐私政策</a>
         <a href="/disclaimer">版权来源</a>
@@ -770,13 +863,36 @@ def render_synonyms_page(lexicon: dict) -> str:
     })();
     </script>
     """
+    faq_ld = build_jsonld_script({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": "雅思阅读同义词替换有多少组？怎么背最有效？",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "YasiReading 收录了剑桥雅思 4-20 真题与机经最高频的 702 组雅思阅读同义词替换词簇（4300+ 学术表达）。建议先按高频动作、趋势变化、因果逻辑等模块刷一遍，再在首页每日 10 篇雅思同源外刊中结合真语境点击发音与遮挡自测。",
+                },
+            },
+            {
+                "@type": "Question",
+                "name": "雅思阅读做不完、速度慢怎么提速？",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "雅思阅读 7.5 分要求达到 200-240 WPM 扫读节奏。每天坚持精读 1-2 篇同源外刊，使用本平台的意群斜杠断句和主干提炼训练长难句抓主干能力，并开启计时器记录 WPM 提速曲线。",
+                },
+            },
+        ],
+    })
     return _render_shell(
-        title="雅思阅读同义词替换全集（702组剑桥4-20真题词库）— YasiReading",
-        description="完整收录剑桥雅思4-20真题与机经高频702组阅读同义词替换、4300+学术英文表达，支持在线检索与发音，专为雅思阅读7.5+冲刺打造。",
+        title="雅思阅读同义词替换全集（702组剑桥雅思4-20真题词库）— YasiReading",
+        description="雅思阅读7.5+必备：完整收录剑桥雅思4-20真题与机经高频702组雅思阅读同义词替换、4300+学术表达，支持中英文实时检索与真人英音发音，配合每日雅思外刊精读免费提分。",
         canonical_path="/synonyms",
         active_nav="synonyms",
         body_html=body,
         extra_script=script,
+        extra_head=faq_ld,
     )
 
 
@@ -1224,15 +1340,15 @@ def render_cet_page(cet_clusters: list) -> str:
     """
     return _render_exam_catalog_page(
         clusters_list=cet_clusters,
-        title="大学四六级核心高频词库与中国传统文化必考表达 — YasiReading",
-        description="汇总大学英语四六级（CET-4/CET-6）超高频中国传统文化英语表达（非遗、节气、茶道、瓷器、中医、园林）与四六级真题核心词，支持真人发音与实时检索。",
+        title="四六级阅读高频词库与中国传统文化必考英语（CET-4/6免费精读）— YasiReading",
+        description="专为大学英语四六级阅读与翻译打造：汇总CET-4/CET-6超高频中国传统文化英语表达（非遗、二十四节气、瓷器、茶道、中医、园林）与四六级真题核心词，附每日四六级外刊免费精读与真人发音。",
         canonical_path="/cet",
         active_nav="cet",
         hero_class="",
-        kicker="CET-4 & CET-6 · 大学四六级传统文化与核心词库",
-        h1="四六级核心高频词 & 中国传统文化必考英语",
+        kicker="CET-4 & CET-6 · 大学四六级阅读传统文化与核心词库",
+        h1="四六级阅读核心高频词 & 中国传统文化必考英语",
         lead="紧扣最新大学英语四六级阅读与翻译命题方向，特别整理「中国传统文化与非遗」高分英语表达 + 四级必考/六级高频学术核心词，支持一键中英搜索与真人英音朗读。",
-        search_placeholder="搜索传统文化或四六级词，如：porcelain / 节气 / 非遗 / alleviate…",
+        search_placeholder="搜索传统文化或四六级阅读词，如：porcelain / 节气 / 非遗 / alleviate…",
         strategy_html=strategy,
     )
 
@@ -1255,16 +1371,222 @@ def render_kaoyan_page(kaoyan_clusters: list) -> str:
     """
     return _render_exam_catalog_page(
         clusters_list=kaoyan_clusters,
-        title="考研英语必考熟词僻义、作者态度词与核心词库 — YasiReading",
-        description="精选考研英语一与英语二阅读真题高频熟词僻义（address/novel/harbor/weather/compromise等）、作者态度词与经济社科核心词，支持在线检索与真人发音。",
+        title="考研英语阅读熟词僻义、作者态度词与外刊精读词库 — YasiReading",
+        description="考研英语一/英语二阅读75+必备：精选考研阅读真题高频熟词僻义（address/novel/harbor/weather/compromise等）、作者态度词与社科经济外刊核心词，支持在线检索、真人发音与每日考研外刊精读。",
         canonical_path="/kaoyan",
         active_nav="kaoyan",
         hero_class="violet",
         kicker="KAOYAN ENGLISH · 考研英语一 / 英语二阅读专区",
-        h1="考研英语必考熟词僻义 & 态度核心词库",
-        lead="告别「每个单词都眼熟，连起来完全看不懂」的考研阅读噩梦！本库系统整理考研真题最高频熟词僻义、作者态度必背词及社科经济高频学术词，点一下词头即可听真人英音。",
-        search_placeholder="搜索考研熟词僻义或态度词，如：address / 解决 / skeptical / 危及…",
+        h1="考研英语阅读必考熟词僻义 & 作者态度核心词库",
+        lead="告别「每个单词都眼熟，连起来完全看不懂」的考研英语阅读噩梦！本库系统整理考研真题最高频熟词僻义、作者态度必背词及社科经济高频学术词，点一下词头即可听真人英音。",
+        search_placeholder="搜索考研英语阅读熟词僻义或态度词，如：address / 解决 / skeptical / 危及…",
         strategy_html=strategy,
+    )
+
+
+def render_waikan_page(sample_articles: list = None) -> str:
+    """Dedicated high-value SEO hub targeting 外刊阅读 / 免费外刊阅读网站 / 英语外刊精读."""
+    sample_cards = []
+    for a in (sample_articles or [])[:6]:
+        t = a.get("title") or ""
+        hook = a.get("cn_hook") or ""
+        src = a.get("source") or ""
+        wc = a.get("word_count") or 600
+        topic = (a.get("topic") or {}).get("name") or "外刊精选"
+        if t:
+            sample_cards.append(
+                f'<div class="sp-pill-box">'
+                f'  <span class="syn-tag hot" style="margin-bottom:6px; display:inline-block;">{html.escape(topic)} · {wc} 词</span>'
+                f'  <strong style="font-size:15px; line-height:1.4;">{html.escape(t)}</strong>'
+                f'  {f"<p style=\'margin:6px 0 6px; font-size:13.5px; color:#0F766E; font-weight:600;\'>{html.escape(hook)}</p>" if hook else ""}'
+                f'  <p style="margin:0; font-size:12.5px; color:#64748B;">来源：{html.escape(src)} · <a href="/">进入精读工作台免费读 →</a></p>'
+                f'</div>'
+            )
+
+    live_section = (
+        f'<article class="sp-card">'
+        f'  <h2>今日实时精选外刊速览（北京时间 00:00 自动更新）</h2>'
+        f'  <p>以下为系统今日刚抓取并完成词库高亮与长难句拆解的权威英文外刊示例，点击任意文章即可免费听真人朗读、查同义词并做文末阅读测验：</p>'
+        f'  <div class="sp-grid-2">{"".join(sample_cards)}</div>'
+        f'</article>'
+        if sample_cards
+        else ""
+    )
+
+    body = f"""
+    <section class="sp-hero">
+      <span class="sp-hero-kicker">IELTS A &amp; G · 雅思同源外刊阅读每日精读训练营</span>
+      <h1>免费外刊阅读网站：雅思 A 类学术外刊 + 雅思 G 类生活职场外刊每日精读</h1>
+      <p>YasiReading 的<strong>外刊阅读</strong>核心即对标<strong>雅思 A 类（学术类）</strong>与<strong>雅思 G 类（培训/移民类）</strong>真题同源英文外刊：每日北京时间 00:00 自动精选 10 篇全球权威外刊，同时配套大学<strong>四六级阅读</strong>与<strong>考研英语阅读</strong>频道。免登录、全免费、打开即读。</p>
+      <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="/?mode=ielts_a" style="border-radius:999px; padding:10px 22px; font-size:14px; font-weight:800; background:#FFFFFF; color:#0071E3; text-decoration:none;">进入雅思 A 类学术外刊 →</a>
+        <a href="/?mode=ielts_g" style="border-radius:999px; padding:10px 20px; font-size:14px; font-weight:700; background:rgba(255,255,255,0.20); color:#FFFFFF; text-decoration:none;">进入雅思 G 类职场生活外刊 →</a>
+      </div>
+    </section>
+
+    {live_section}
+
+    <article class="sp-card">
+      <h2>雅思 A 类 / G 类外刊阅读选材对照（含四六级与考研延伸频道）</h2>
+      <p>想靠日常<strong>外刊阅读</strong>把<strong>雅思阅读</strong>刷到 7.5–8.5 分，关键是选对与真题同源的英文媒体。本站已按 A 类与 G 类命题特点自动聚合对应外刊源：</p>
+      <table class="sp-table">
+        <thead>
+          <tr><th>外刊频道定位</th><th>精选权威英文外刊源</th><th>核心训练目标</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong><a href="/?mode=ielts_a">雅思 A 类 · 学术外刊阅读</a></strong></td><td>The Guardian（科技/环境/文化/教育）、ScienceDaily、Phys.org、Smithsonian、BBC Science、Aeon</td><td>攻克雅思阅读 Passage 1–3 科技、生态、考古、脑科学与 702 组剑桥同义词替换</td></tr>
+          <tr><td><strong><a href="/?mode=ielts_g">雅思 G 类 · 职场生活外刊阅读</a></strong></td><td>The Guardian（Careers / Life &amp; Style / Money / Travel）、BBC Business &amp; Health</td><td>攻克移民/职场 G 类阅读员工手册、租房合同、消费售后、旅游指南与高频实用词</td></tr>
+          <tr><td><strong><a href="/?mode=cet">延伸频道 · 四六级阅读</a></strong></td><td>16 篇中国传统文化原创专题 + Sixth Tone / SCMP 文化频道</td><td>80% 聚焦二十四节气、非遗、青花瓷、茶道、敦煌等「用英语讲中国故事」必考题材</td></tr>
+          <tr><td><strong><a href="/?mode=kaoyan">延伸频道 · 考研英语阅读</a></strong></td><td>Aeon Essays、The Guardian Business/Tech、Smithsonian History</td><td>专攻考研一/二高频熟词僻义、作者态度题与 35 词以上深度议论长难句</td></tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article class="sp-card">
+      <h2>高效外刊精读 4 步法（每天 15 分钟告别生词与长难句卡壳）</h2>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>第 1 步：开篇 5 秒扫读 3 个核心词剧透</strong>
+          <p style="margin:0;">先点击正文顶部的「开篇剧透」听 3 个高频拦路词发音，消除畏难情绪；若觉得原版偏难，可一键将外刊切换为「雅思6.5 / 高中 / 初中」难度过渡。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>第 2 步：限时通读 + 实时 WPM 测速</strong>
+          <p style="margin:0;">开启工具栏计时器，遇到生词直接点一下听标准英音并收进生词本，切忌逐句查字典打断阅读流。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>第 3 步：拆解 Top 5 长难句 + 同义替换自测</strong>
+          <p style="margin:0;">读完后在右侧栏复盘本篇自动提取的 5 句最难长句（意群断句 + 主干提炼），并开启「遮挡自测」锁死核心同义替换。</p>
+        </div>
+        <div class="sp-pill-box">
+          <strong>第 4 步：全文免费真人朗读磨耳朵 + 文末测验</strong>
+          <p style="margin:0;">用免费英音/美音神经网络语音倍速听读巩固语感，最后完成 4 道仿真阅读理解自测题检验是否真正读懂。</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="sp-card">
+      <h2>免费外刊阅读常见问题（FAQ）</h2>
+      <h3>1. YasiReading 外刊阅读真的完全免费、免注册吗？</h3>
+      <p>是的。所有四大频道每日外刊、点击英音发音、全文神经网络朗读、4 档难度调节、长难句拆解和艾宾浩斯生词本全部免费开放，打开网址即可直接使用，支持跨设备同步码备份个人词库。</p>
+      <h3>2. 外刊文章每天什么时候更新？可以手动换一批吗？</h3>
+      <p>系统每天<strong>北京时间 00:00</strong> 自动刷新全新 10 篇外刊；如果今天想多刷几篇，随时点击顶部「换一批」即可切换全新批次（多人同时浏览互不干扰）。</p>
+    </article>
+    """
+    faq_ld = build_jsonld_script({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": "YasiReading 外刊阅读真的完全免费、免注册吗？",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "是的。所有四大频道每日外刊、点击英音发音、全文神经网络朗读、4档难度调节、长难句拆解和生词本全部免费开放，打开即可使用。",
+                },
+            },
+            {
+                "@type": "Question",
+                "name": "外刊阅读网站每天什么时候更新？适合哪些考试？",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "系统每天北京时间00:00自动更新10篇权威外刊，分别适配雅思A类阅读、雅思G类阅读、大学四六级阅读和考研英语阅读。",
+                },
+            },
+        ],
+    })
+    return _render_shell(
+        title="免费外刊阅读网站 · 每日精选英语外刊精读训练（雅思/四六级/考研同源）— YasiReading",
+        description="免费英文外刊阅读与在线精读网站：每日北京时间00:00精选10篇卫报/BBC/ScienceDaily/Aeon同源外刊，内置点词英音发音、免费全文真人朗读、4档难度调节与长难句拆解，助力雅思阅读、四六级阅读与考研英语阅读高效提分。",
+        canonical_path="/waikan",
+        active_nav="waikan",
+        body_html=body,
+        extra_head=faq_ld,
+    )
+
+
+def render_english_reading_page() -> str:
+    """Dedicated high-value SEO hub targeting 英语阅读 / 英语阅读在线练习 / 英语阅读提速."""
+    body = """
+    <section class="sp-hero emerald">
+      <span class="sp-hero-kicker">ENGLISH READING STUDIO · 全阶段免费英语阅读在线练习</span>
+      <h1>英语阅读在线精读平台：从初中基础到雅思 8.0 的提速训练营</h1>
+      <p>无论你是在备考<strong>雅思阅读</strong>、<strong>大学四六级阅读</strong>、<strong>考研英语阅读</strong>，还是想利用每天 15 分钟碎片时间养成<strong>英语阅读</strong>与<strong>外刊阅读</strong>习惯，YasiReading 都能根据你当前的英语水平自动匹配词库高亮、文章难度与真人伴读语音。</p>
+      <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="/" style="border-radius:999px; padding:10px 22px; font-size:14px; font-weight:800; background:#FFFFFF; color:#047857; text-decoration:none;">进入每日英语阅读大厅 →</a>
+        <a href="/waikan" style="border-radius:999px; padding:10px 20px; font-size:14px; font-weight:700; background:rgba(255,255,255,0.18); color:#FFFFFF; text-decoration:none;">外刊阅读选材指南</a>
+      </div>
+    </section>
+
+    <article class="sp-card">
+      <h2>按你的考试目标，一键进入专属英语阅读频道</h2>
+      <div class="sp-grid-2">
+        <div class="sp-pill-box">
+          <strong>1. 雅思 A类 / G类阅读频道</strong>
+          <p style="margin:0 0 8px;">学术类内置 702 组剑桥雅思 4–20 同义词替换词典与科技/生态/考古高频外刊；G 类专攻海外职场、租房合同、消费与生活指南。</p>
+          <a href="/?mode=ielts_a" style="font-weight:700;">开始练雅思阅读 →</a> · <a href="/synonyms">浏览 702 组同义词库</a>
+        </div>
+        <div class="sp-pill-box">
+          <strong>2. 大学四六级阅读频道（CET-4 / CET-6）</strong>
+          <p style="margin:0 0 8px;">80% 篇幅聚焦二十四节气、非遗、青花瓷、茶道、敦煌、中医药等「用英语讲中国故事」高频真题方向，附四六级核心词高亮。</p>
+          <a href="/?mode=cet" style="font-weight:700;">开始练四六级阅读 →</a> · <a href="/articles">浏览 16 篇传统文化精读</a>
+        </div>
+        <div class="sp-pill-box">
+          <strong>3. 考研英语一 / 英语二阅读频道</strong>
+          <p style="margin:0 0 8px;">严选 Aeon / 卫报商业社科深度议论文，专门标注考研命题组最爱挖坑的「熟词僻义」与「作者态度词」，自动拆解超长难句。</p>
+          <a href="/?mode=kaoyan" style="font-weight:700;">开始练考研英语阅读 →</a> · <a href="/kaoyan">查看考研熟词僻义表</a>
+        </div>
+        <div class="sp-pill-box">
+          <strong>4. 日常基础提升与分级英语阅读</strong>
+          <p style="margin:0 0 8px;">独创 4 档难度一键切换（外刊原版 / 雅思6.5 / 高中 / 初中 A2），基础薄弱也能无痛读懂最新英文外刊，搭配全文真人朗读练听力语感。</p>
+          <a href="/" style="font-weight:700;">立即体验 4 档难度精读 →</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="sp-card">
+      <h2>不同英语阅读水平的目标语速（WPM）参考表</h2>
+      <table class="sp-table">
+        <thead>
+          <tr><th>考试 / 阅读阶段</th><th>达标阅读速度</th><th>高分黄金速度</th><th>核心突破重点</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>大学英语四六级阅读</strong></td><td>100–130 WPM</td><td>145–170 WPM</td><td>中国传统文化主题词 + 长篇信息匹配同义定位</td></tr>
+          <tr><td><strong>考研英语阅读（一/二）</strong></td><td>95–120 WPM</td><td>135–155 WPM</td><td>熟词僻义辨析 + 35词以上复合长难句抓主干</td></tr>
+          <tr><td><strong>雅思阅读（A类 / G类）</strong></td><td>160–200 WPM</td><td>220–250+ WPM</td><td>702组剑桥同义词替换瞬时反应 + 扫读定位</td></tr>
+          <tr><td><strong>日常无障碍英文外刊阅读</strong></td><td>150 WPM</td><td>220+ WPM</td><td>先用高中/雅思6.5档过渡，坚持每日1000词积累</td></tr>
+        </tbody>
+      </table>
+    </article>
+    """
+    faq_ld = build_jsonld_script({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": "英语阅读怎么提高速度和理解准确率？",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "核心是摆脱逐词翻译习惯，通过意群断句抓取句子主干，并积累高频同义替换词。每天在 YasiReading 限时精读 1-2 篇难度适配的英文外刊，结合点词发音和长难句拆解，通常 3-4 周即可明显感受到阅读提速。",
+                },
+            },
+            {
+                "@type": "Question",
+                "name": "英语基础薄弱怎么开始练外刊和英语阅读？",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "可以先使用 YasiReading 的「初中」或「高中」难度档位阅读每天的新鲜外刊，利用开篇3词剧透和免费真人朗读降低门槛，等阅读速度稳定后再逐步切回「雅思6.5」和「外刊原版」。",
+                },
+            },
+        ],
+    })
+    return _render_shell(
+        title="英语阅读在线练习网站 · 免费英语阅读提速、外刊精读与长难句解析 — YasiReading",
+        description="免费在线英语阅读练习与精读网站：覆盖雅思阅读、四六级阅读、考研英语阅读与分级外刊阅读，提供外刊原版/雅思6.5/高中/初中4档难度调节、点词英音发音、免费全文真人朗读与艾宾浩斯生词本。",
+        canonical_path="/english-reading",
+        active_nav="english_reading",
+        body_html=body,
+        extra_head=faq_ld,
     )
 
 
